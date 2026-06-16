@@ -1,0 +1,83 @@
+(function () {
+  if (window.bonkverse) return;
+
+  const currentScript = document.currentScript;
+  const url = new URL(currentScript.src);
+  const version = url.searchParams.get("v") || "dev";
+
+  const bonkverse = {
+    version: version,
+    mods: [],
+    events: {},
+
+    on(eventName, callback) {
+      if (!this.events[eventName]) this.events[eventName] = [];
+      this.events[eventName].push(callback);
+    },
+
+    emit(eventName, payload) {
+      const listeners = this.events[eventName];
+      if (!listeners) return;
+      for (const listener of listeners) {
+        try {
+          listener(payload);
+        } catch (err) {
+          console.error(`[Bonkverse] Event error in "${eventName}"`, err);
+        }
+      }
+    },
+
+    registerMod(mod) {
+      this.mods.push(mod);
+    },
+
+    getGameframeWindow() {
+      const iframe = document.getElementById("maingameframe");
+      if (!iframe) return null;
+      return iframe.contentWindow || null;
+    },
+
+    getKillTracker() {
+      const gf = this.getGameframeWindow();
+      return gf && gf.bonkKillTracker ? gf.bonkKillTracker : null;
+    },
+
+    createKillTracker() {
+      const players = {};
+      const pendingFeedEvents = [];
+
+      return {
+        getRows() {
+          return Object.entries(players).map(([player, stats]) => ({
+            player,
+            kills: stats.kills,
+            deaths: stats.deaths
+          }));
+        },
+
+        recordKill(killer, victim, method) {
+          if (!players[killer]) players[killer] = { kills: 0, deaths: 0 };
+          if (!players[victim]) players[victim] = { kills: 0, deaths: 0 };
+
+          players[killer].kills++;
+          players[victim].deaths++;
+
+          pendingFeedEvents.push({
+            msg: `${killer} killed ${victim}`,
+            color: "#00ffcc",
+            icon: "⚔️"
+          });
+        },
+
+        reset() {
+          for (const key in players) delete players[key];
+          pendingFeedEvents.length = 0;
+        },
+
+        pendingFeedEvents
+      };
+    },
+  };
+
+  window.bonkverse = bonkverse;
+})();

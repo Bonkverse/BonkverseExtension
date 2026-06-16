@@ -1,0 +1,16 @@
+{
+  "name": "bonkverseextension",
+  "version": "1.0.0",
+  "description": "",
+  "main": "background.js",
+  "scripts": {
+    "build": "node build.js all",
+    "build:chrome": "node build.js chrome",
+    "build:firefox": "node build.js firefox",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs"
+}
