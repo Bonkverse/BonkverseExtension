@@ -1,16 +1,17 @@
 {
   "name": "bonkverseextension",
-  "version": "1.0.0",
-  "description": "",
-  "main": "background.js",
+  "version": "1.1.0",
+  "description": "Bonkverse browser extension for bonk.io (Chrome and Firefox, MV3).",
   "scripts": {
     "build": "node build.js all",
+    "build:dev": "node build.js all --dev",
     "build:chrome": "node build.js chrome",
     "build:firefox": "node build.js firefox",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test tests/*.test.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs"
+  "type": "commonjs",
+  "private": true
 }
