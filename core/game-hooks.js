@@ -392,10 +392,11 @@
       clashes: 0,
       _noteClash(ev) {
         this.clashes++;
-        const heading = (id, found) => (!found ? 'arrow not found' : id == null ? 'nobody' : this.getName(id));
+        const near = (x, found) => (!found ? 'arrow not found' : !x ? 'no player'
+          : `${x.dist.toFixed(1)} m from ${this.getName(x.id)}, ${x.closing ? 'closing in' : 'moving away'}`);
         const a = this.getName(ev.a), b = this.getName(ev.b);
-        bvLog('DEBUG', `arrow clash (step ${ev.step}): ${a}'s arrow #${ev.ia} → heading for ${heading(ev.aHeading, ev.found.a)}; ${b}'s arrow #${ev.ib} → heading for ${heading(ev.bHeading, ev.found.b)}`);
-        bonkverse.emit('arrowClash', { step: ev.step, a, b, aHeading: ev.aHeading != null ? this.getName(ev.aHeading) : null, bHeading: ev.bHeading != null ? this.getName(ev.bHeading) : null });
+        bvLog('DEBUG', `arrow clash (step ${ev.step}): ${a}'s arrow #${ev.ia} → ${near(ev.aNearest, ev.found.a)}; ${b}'s arrow #${ev.ib} → ${near(ev.bNearest, ev.found.b)}`);
+        bonkverse.emit('arrowClash', { step: ev.step, a, b, aNearest: ev.aNearest, bNearest: ev.bNearest });
         if (isDev()) this.pendingFeedEvents.push({ kind: 'clash', icon: '🏹', msg: `${a}'s arrow hit ${b}'s arrow`, raw: null });
       },
 
@@ -423,7 +424,7 @@
           record._round = round;
         }
         this.pendingFeedEvents.push({ kind: 'block', icon: '🛡️', msg: '', raw: pub });
-        bvLog('KILL', `${pub.blockerName} blocked ${pub.shooterName}'s arrow${ev.target !== ev.blocker ? ' at ' + pub.targetName : ''}`);
+        bvLog('KILL', `${pub.blockerName} blocked ${pub.shooterName}'s arrow${ev.target !== ev.blocker ? ' at ' + pub.targetName : ''} (${ev.distance} m away)`);
         return record;
       },
 

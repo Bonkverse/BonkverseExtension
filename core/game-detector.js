@@ -46,13 +46,13 @@
  * its flight assists, under the same exclusions. They're also listed in the
  * kill's `deflectors`.
  *
- * Blocks (owner, 2026-11-28): your arrow hits an enemy arrow that was heading
- * for you or a teammate. "Heading for" is a short ballistic look-ahead from
- * the blocked arrow's position and velocity just before the clash (gravity
- * 20, the same as bonk's world, for the arrow's remaining life, max 5 s),
- * against discs moving on their current velocity. It ignores
- * later collisions, so it's approximate; the same code runs everywhere, so
- * every client and the server get the same answer.
+ * Blocks (owner, 2026-11-28): your arrow hits an enemy arrow that was close
+ * to you or a teammate and coming at them: within BLOCK_RANGE meters of
+ * that player's center, and closing in (its velocity relative to the player
+ * points toward them), just before the clash. Proximity rather than a
+ * predicted path: players judge a block by how close the arrow got, and a
+ * long ballistic guess was too unreliable. BLOCK_RANGE is a first guess to
+ * tune from real games; dev builds log the distance on every clash.
  */
 (function (root, factory) {
   const api = factory();
@@ -65,7 +65,8 @@
   const ARROW_LIFE = 150;    // an arrow's lifetime in steps (fte: 150)
   const ROUND_END_FTE = 90;  // Physics.fte
   const GRAVITY = 20;        // bonk's world gravity, m/s² down
-  const LOOKAHEAD = 150;     // steps a blocked arrow is projected forward: up to its whole remaining life
+  const LOOKAHEAD = 150;     // steps predictTarget projects an arrow forward: up to its whole remaining life
+  const BLOCK_RANGE = 6;     // m from a player's center within which a stopped enemy arrow is a block (start)
   const ARROW_REACH = 0.35;  // m added to a disc's radius for "would hit"
 
   const DEATH_CAUSE = { 1: 'death zone', 3: 'cap zone', 4: 'out of bounds' };
@@ -142,6 +143,42 @@
       if (best) return best.id;
     }
     return null;
+  }
+
+  /**
+   * The closest player an arrow is coming at: within `range` meters of their
+   * center and closing in. Skips the shooter and, in team games, the
+   * shooter's teammates (bonk lets the arrow pass through them).
+   * Returns { id, dist } or null.
+   */
+  function closestThreatened(arrow, state, settings, range = BLOCK_RANGE) {
+    if (!arrow) return null;
+    const teams = !!settings?.tea;
+    let best = null;
+    eachDisc(state, (id, d) => {
+      if (id === arrow.did) return;
+      if (teams && arrow.team != null && d.team === arrow.team) return;
+      const dx = d.x - arrow.x, dy = d.y - arrow.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist > range) return;
+      const rvx = (arrow.xv || 0) - (d.xv || 0), rvy = (arrow.yv || 0) - (d.yv || 0);
+      if (dx * rvx + dy * rvy <= 0) return; // moving away (relative to the player)
+      if (!best || dist < best.dist) best = { id, dist };
+    });
+    return best;
+  }
+
+  /** The closest player in any direction, for the dev log. */
+  function closestPlayer(arrow, state) {
+    if (!arrow) return null;
+    let best = null;
+    eachDisc(state, (id, d) => {
+      if (id === arrow.did) return;
+      const dist = Math.hypot(d.x - arrow.x, d.y - arrow.y);
+      const closing = (d.x - arrow.x) * ((arrow.xv || 0) - (d.xv || 0)) + (d.y - arrow.y) * ((arrow.yv || 0) - (d.yv || 0)) > 0;
+      if (!best || dist < best.dist) best = { id, dist, closing };
+    });
+    return best;
   }
 
   function createGameDetector(opts = {}) {
@@ -232,8 +269,8 @@
         const arrowB = cl.ib != null ? prev?.projectiles?.[cl.ib] : null;
         events.push({
           type: 'clash', step: n, round: round.rc, a: cl.a, b: cl.b, ia: cl.ia, ib: cl.ib,
-          aHeading: arrowA ? predictTarget(arrowA, prev, settings) : null,
-          bHeading: arrowB ? predictTarget(arrowB, prev, settings) : null,
+          aNearest: closestPlayer(arrowA, prev),
+          bNearest: closestPlayer(arrowB, prev),
           found: { a: !!arrowA, b: !!arrowB },
         });
 
@@ -245,11 +282,12 @@
           if (teams && blockerTeam != null && blockerTeam === teamOf(state, shooter)) continue;
           const blocked = prev.projectiles[blockedIdx];
           if (!blocked || blocked.did !== shooter) continue;
-          const target = predictTarget(blocked, prev, settings);
-          if (target == null) continue;
+          const threat = closestThreatened(blocked, prev, settings);
+          if (!threat) continue;
+          const target = threat.id;
           const protects = target === blocker || (teams && blockerTeam != null && teamOf(state, target) === blockerTeam);
           if (!protects) continue;
-          events.push({ type: 'block', step: n, round: round.rc, blocker, shooter, target });
+          events.push({ type: 'block', step: n, round: round.rc, blocker, shooter, target, distance: Math.round(threat.dist * 10) / 10 });
         }
       }
       if (clashes.length && n - clashes[0].step > ARROW_LIFE) clashes = clashes.filter((x) => n - x.step <= ARROW_LIFE);
@@ -374,6 +412,8 @@
     createGameDetector,
     classifyMode,
     predictTarget,
+    closestThreatened,
+    BLOCK_RANGE,
     BUILT_IN_MODES,
     ARROW_MODES,
     BUMP_WINDOW,
