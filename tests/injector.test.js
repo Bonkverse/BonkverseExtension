@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("vm");
-const { makePage, load } = require("./helpers/page");
+const { makePage, load, GAME_SCRIPTS } = require("./helpers/page");
 
 // A miniature alpha2s.js: one "physics class" whose name the PhysicsClass
 // regex can find (`;Q[1]={discs:`), inside a callback that ends with "});"
@@ -21,7 +21,7 @@ const UNKNOWN_BONK = "(function(f){f()})(function(){var Z=function(){};window.__
 
 function gameFrame(extra = {}) {
   const win = makePage("game", extra);
-  load(win, "core/bonkverse-core.js", "core/game-hooks.js", "boot.js");
+  load(win, ...GAME_SCRIPTS);
   return win;
 }
 
@@ -92,7 +92,7 @@ test("an injector list created before ours is kept, in order", () => {
   const earlier = (src) => src;
   vm.runInContext("window.bonkCodeInjectors = [];", win);
   win.bonkCodeInjectors.push(earlier);
-  load(win, "core/bonkverse-core.js", "core/game-hooks.js", "boot.js");
+  load(win, ...GAME_SCRIPTS);
   assert.equal(win.bonkCodeInjectors.length, 2);
   assert.equal(win.bonkCodeInjectors[0], earlier);
 });

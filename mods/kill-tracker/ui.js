@@ -122,6 +122,7 @@
           <td class="kt-td-player">${esc(r.player)}</td>
           <td class="kt-td-k">${r.kills}</td>
           <td class="kt-td-d">${r.deaths}</td>
+          <td class="kt-td-a">${r.assists || 0}</td>
           <td class="kt-td-kd">${kd}</td>
         </tr>`;
       }).join('');
@@ -129,7 +130,7 @@
         <table class="kt-table">
           <thead><tr>
             <th class="kt-th-player">Player</th>
-            <th>K</th><th>D</th><th>K/D</th>
+            <th>K</th><th>D</th><th title="Assists">A</th><th>K/D</th>
           </tr></thead>
           <tbody>${tableRows}</tbody>
         </table>`;
@@ -338,7 +339,7 @@
         let icon, msg, color;
         if (k.killer != null) {
           icon = '⚔️'; color = '#ff6b6b';
-          msg = `<span class="kt-kill-actor">${esc(k.killerName)}</span> <span class="kt-kill-verb">killed</span> <span class="kt-kill-victim">${esc(k.victimName)}</span> <span class="kt-kill-cause">${esc(k.cause)}</span>`;
+          msg = `<span class="kt-kill-actor">${esc(k.killerName)}</span> <span class="kt-kill-verb">killed</span> <span class="kt-kill-victim">${esc(k.victimName)}</span>${k.assisterNames?.length ? ` <span class="kt-kill-assist">assist ${k.assisterNames.map(esc).join(', ')}</span>` : ''} <span class="kt-kill-cause">${esc(k.cause)}</span>`;
         } else if (k.selfKill) {
           icon = '💥'; color = '#ffa94d';
           msg = `<span class="kt-kill-actor" style="color:#ffa94d">${esc(k.victimName)}</span> <span class="kt-kill-verb">self-destructed</span>`;
@@ -567,7 +568,9 @@
 }
 .kt-table tbody tr:hover { background: rgba(0,184,169,0.07); }
 .kt-td-player { padding: 7px 8px; color: #d4e0e8; text-align: left; }
-.kt-td-k, .kt-td-d, .kt-td-kd { padding: 7px 8px; text-align: center; }
+.kt-td-k, .kt-td-d, .kt-td-a, .kt-td-kd { padding: 7px 8px; text-align: center; }
+.kt-td-a { font-weight: 700; color: #ffd43b; font-size: 14px; }
+.kt-kill-assist { color: #ffd43b; font-size: 12px; }
 .kt-td-k { font-weight: 700; color: #00e6d4; font-size: 14px; }
 .kt-td-d { font-weight: 700; color: #ff6b6b; font-size: 14px; }
 .kt-td-kd { color: rgba(255,255,255,0.45); font-size: 12px; }

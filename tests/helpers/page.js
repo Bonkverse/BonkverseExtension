@@ -80,4 +80,8 @@ function deliverMessage(win, { data, origin = "https://bonk.io", source }) {
   for (const fn of win.__listeners.message || []) fn({ data, origin, source });
 }
 
-module.exports = { makePage, makeTop, load, deliverMessage, ROOT };
+/** The game frame's page scripts, in manifest order. */
+const GAME_SCRIPTS = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"))
+  .content_scripts.find((c) => c.world === "MAIN" && c.matches.some((u) => u.includes("gameframe"))).js;
+
+module.exports = { makePage, makeTop, load, deliverMessage, GAME_SCRIPTS, ROOT };
