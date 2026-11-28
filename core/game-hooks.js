@@ -204,6 +204,7 @@
       kills: {},
       deaths: {},
       assists: {},
+      blocks: {},
       teamKills: {},
       scores: [],          // indexed by score slot (player id in FFA, team id in teams)
       roundNumber: 0,
@@ -223,6 +224,7 @@
       _isTeamMode: null,
       _lastKnownWl: null,
       _live: new Map(),     // "step:victim" → live death waiting for confirmation
+      _liveBlocks: new Map(), // "step:blocker:shooter" → live block waiting for confirmation
 
       getName(id) {
         if (id == null) return '?';
@@ -262,7 +264,7 @@
       },
 
       getRows() {
-        const ids = new Set([...Object.keys(this.kills), ...Object.keys(this.deaths), ...Object.keys(this.assists)]);
+        const ids = new Set([...Object.keys(this.kills), ...Object.keys(this.deaths), ...Object.keys(this.assists), ...Object.keys(this.blocks)]);
         return [...ids]
           .map((id) => ({
             id: Number(id),
@@ -270,8 +272,9 @@
             kills: this.kills[id] || 0,
             deaths: this.deaths[id] || 0,
             assists: this.assists[id] || 0,
+            blocks: this.blocks[id] || 0,
           }))
-          .filter((r) => r.kills || r.deaths || r.assists)
+          .filter((r) => r.kills || r.deaths || r.assists || r.blocks)
           .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.assists - a.assists || a.player.localeCompare(b.player));
       },
 
@@ -279,6 +282,7 @@
         this.kills = {};
         this.deaths = {};
         this.assists = {};
+        this.blocks = {};
         this.teamKills = {};
         this.scores = [];
         this.roundNumber = 0;
@@ -294,6 +298,7 @@
         this._isTeamMode = null;
         this._lastKnownWl = null;
         this._live = new Map();
+        this._liveBlocks = new Map();
         bonkverse.emit('killTrackerReset', {});
       },
 
@@ -335,6 +340,7 @@
         if (c.state?.players) this._lastKnownPlayers = c.state.players;
         for (const ev of liveDetector.step(c)) {
           if (ev.type === 'kill' || ev.type === 'death') this._applyLiveDeath(ev);
+          else if (ev.type === 'block') this._applyLiveBlock(ev);
           else this._applyRoundEvent(ev);
         }
       },
@@ -345,7 +351,14 @@
         bonkverse.emit('confirmedStep', { step: c.step, inputs: c.inputs, state: c.state, settings: c.settings });
         for (const ev of gameDetector.step(c)) {
           if (ev.type === 'kill' || ev.type === 'death') this._applyConfirmedDeath(ev);
+          else if (ev.type === 'block') this._applyConfirmedBlock(ev);
           else this._applyRoundEvent(ev);
+        }
+        for (const [key, live] of this._liveBlocks) {
+          if (live.ev.step <= c.step) {
+            this._liveBlocks.delete(key);
+            this._retractBlock(live);
+          }
         }
         // Live deaths at or before this step that the confirmed pass didn't
         // see didn't really happen (a rollback undid them): take them back.
@@ -364,11 +377,69 @@
       onSessionEnd() {
         for (const live of this._live.values()) this._retract(live);
         this._live.clear();
+        for (const live of this._liveBlocks.values()) this._retractBlock(live);
+        this._liveBlocks.clear();
         // Left before the match had a winner.
         if (this._currentGame && this._currentGame.winnerId == null) {
           this._currentGame.abandoned = true;
           this._currentGame.endedAt ??= Date.now();
         }
+      },
+
+      // ── Blocks (your arrow stops an enemy arrow heading for your side) ──
+      _blockKey(ev) {
+        return ev.step + ':' + ev.blocker + ':' + ev.shooter;
+      },
+
+      _publicBlock(ev) {
+        return {
+          step: ev.step, round: ev.round,
+          blocker: ev.blocker, blockerName: this.getName(ev.blocker),
+          shooter: ev.shooter, shooterName: this.getName(ev.shooter),
+          target: ev.target, targetName: this.getName(ev.target),
+        };
+      },
+
+      _countBlock(ev) {
+        const pub = this._publicBlock(ev);
+        bump(this.blocks, ev.blocker, 1);
+        const record = { ...pub, confirmed: false };
+        const round = this._roundByRc(ev.round) || this._currentRound;
+        if (round) {
+          (round.blocks ||= []).push(record);
+          record._round = round;
+        }
+        this.pendingFeedEvents.push({ kind: 'block', icon: '🛡️', msg: '', raw: pub });
+        bvLog('KILL', `${pub.blockerName} blocked ${pub.shooterName}'s arrow${ev.target !== ev.blocker ? ' at ' + pub.targetName : ''}`);
+        return record;
+      },
+
+      _retractBlock(live) {
+        bump(this.blocks, live.ev.blocker, -1);
+        const r = live.record._round;
+        if (r && r.blocks) {
+          const i = r.blocks.indexOf(live.record);
+          if (i >= 0) r.blocks.splice(i, 1);
+        }
+      },
+
+      _applyLiveBlock(ev) {
+        const key = this._blockKey(ev);
+        if (this._liveBlocks.has(key)) return;
+        this._liveBlocks.set(key, { ev, record: this._countBlock(ev) });
+        bonkverse.emit('blockLive', this._publicBlock(ev));
+      },
+
+      _applyConfirmedBlock(ev) {
+        const key = this._blockKey(ev);
+        const live = this._liveBlocks.get(key);
+        if (live) {
+          this._liveBlocks.delete(key);
+          live.record.confirmed = true;
+        } else {
+          this._countBlock(ev).confirmed = true;
+        }
+        bonkverse.emit('block', this._publicBlock(ev));
       },
 
       _applyLiveDeath(ev) {
@@ -743,12 +814,13 @@ if (window.__bonkversePostHook) {
           if (a.type === 'disc' && b.type === 'disc') {
             sideChannel.bumps.push([a.arrayID, b.arrayID]);
           } else if (a.type === 'arrow' && b.type === 'disc') {
-            sideChannel.arrowHits.push({ shooter: a.discID, victim: b.arrayID });
+            sideChannel.arrowHits.push({ shooter: a.discID, victim: b.arrayID, arrow: a.arrayID });
           } else if (b.type === 'arrow' && a.type === 'disc') {
-            sideChannel.arrowHits.push({ shooter: b.discID, victim: a.arrayID });
+            sideChannel.arrowHits.push({ shooter: b.discID, victim: a.arrayID, arrow: b.arrayID });
           } else if (a.type === 'arrow' && b.type === 'arrow') {
             // Arrows bounce off each other (bonk never turns this off).
-            sideChannel.arrowClashes.push([a.discID, b.discID]);
+            // arrayID is the arrow's index in the state this step started from.
+            sideChannel.arrowClashes.push({ a: a.discID, b: b.discID, ia: a.arrayID, ib: b.arrayID });
           }
         } catch (_) {}
         return result;

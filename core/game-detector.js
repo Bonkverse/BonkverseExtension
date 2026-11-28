@@ -2,9 +2,10 @@
  * Bonkverse — game-detector.js  (RFC-0007 5.3, 5.13 assists)
  *
  * Reads confirmed steps (core/confirmed-steps.js) and produces game events:
- * round start and end, kills with assisters, deaths, match end. It runs only
- * on confirmed steps, so every event happens exactly once, the same way for
- * everyone in the room. No wall-clock dedupe.
+ * round start and end, kills with assisters, deaths, arrow blocks, match
+ * end. It runs only on confirmed steps (and on the live pass, which the
+ * confirmed pass corrects), so every event happens exactly once, the same
+ * way for everyone in the room. No wall-clock dedupe.
  *
  * What bonk itself tracks (alpha2s.js, Physics.step):
  *   - A disc-disc bump sets each disc's last hitter (lhid) to the other disc
@@ -14,6 +15,13 @@
  *   - Arrow hits never set lhid. In Death Arrows an arrow hit kills on impact
  *     (death type 1); the arrow carries its shooter's disc id. In Arrows mode
  *     an arrow only pushes, and bonk credits nobody for it.
+ *   - Arrows bounce off each other in every lobby (default collision filter;
+ *     the contact listener never disables arrow-on-arrow), including maps
+ *     with player collisions off. An arrow lives 150 steps (fte 150).
+ *   - Arrows keep their index in state.projectiles for their whole flight
+ *     (survivors stay at index i, new arrows are appended), and a contact's
+ *     arrayID is the arrow's index in the state the step started from. So an
+ *     arrow is followed exactly: (index, fired at = step - (150 - fte)).
  *   - A disc that dies is not copied into the next state, so its own lhid is
  *     gone by the time we see the death. The contact side channel in
  *     game-hooks.js reports this step's hits so same-step kills still credit.
@@ -33,13 +41,18 @@
  * window for that kind of hit when the victim dies. FFA counts. Never the
  * killer, the victim, or (in team games) the victim's teammates. Once each.
  *
- * Arrow deflections (owner, 2026-11-28: "what Death Arrows players call an
- * assist"): arrows bounce off each other, with no team or no-collide
- * exception. When an arrow kill happens, every other player whose arrow hit
- * one of the killer's arrows in the last ARROW_LIFE steps (an arrow lives
- * 150 steps, so the deflected arrow can't be older) assists, under the same
- * exclusions. Arrays are rebuilt each step, so arrows aren't tracked one by
- * one: a clash with any of the killer's arrows counts.
+ * Deflections (owner, 2026-11-28: what Death Arrows players call an assist):
+ * when an arrow kills, every other player whose arrow hit THAT arrow during
+ * its flight assists, under the same exclusions. They're also listed in the
+ * kill's `deflectors`.
+ *
+ * Blocks (owner, 2026-11-28): your arrow hits an enemy arrow that was heading
+ * for you or a teammate. "Heading for" is a short ballistic look-ahead from
+ * the blocked arrow's position and velocity just before the clash (gravity
+ * 20, the same as bonk's world, up to 1 s or the arrow's remaining life),
+ * against discs moving on their current velocity. It ignores
+ * later collisions, so it's approximate; the same code runs everywhere, so
+ * every client and the server get the same answer.
  */
 (function (root, factory) {
   const api = factory();
@@ -51,12 +64,16 @@
   const ARROW_WINDOW = 120;  // our choice: bonk keeps no timer for arrow hits
   const ARROW_LIFE = 150;    // an arrow's lifetime in steps (fte: 150)
   const ROUND_END_FTE = 90;  // Physics.fte
+  const GRAVITY = 20;        // bonk's world gravity, m/s² down
+  const LOOKAHEAD = 30;      // steps a blocked arrow is projected forward (1 s)
+  const ARROW_REACH = 0.35;  // m added to a disc's radius for "would hit"
 
   const DEATH_CAUSE = { 1: 'death zone', 3: 'cap zone', 4: 'out of bounds' };
 
   // bonk's built-in modes that run on Physics (Football has its own physics
   // class, which isn't hooked yet; see RFC-0007 phase 9).
   const BUILT_IN_MODES = new Set(['b', 'bs', 'ar', 'ard', 'sp', 'v']);
+  const ARROW_MODES = new Set(['ar', 'ard']);
   // Keys of bonk's own game settings (class Game) plus `maps` (quick play).
   const KNOWN_SETTINGS = new Set(['map', 'gt', 'wl', 'q', 'tl', 'tea', 'ga', 'mo', 'bal', 'maps']);
 
@@ -71,6 +88,62 @@
     return { mode, builtIn: true, reason: '' };
   }
 
+  /** A disc's radius in meters: 1, changed by the room's balance setting (as bonk does). */
+  function discRadius(settings, id) {
+    const bal = settings?.bal?.[id];
+    if (!bal) return 1;
+    return 1 + Math.max(Math.min(bal / 100, 1), -0.95);
+  }
+
+  function eachDisc(state, fn) {
+    const discs = state?.discs;
+    if (!discs) return;
+    for (const key of Object.keys(discs)) {
+      const d = discs[key];
+      if (d) fn(Number(key), d);
+    }
+  }
+
+  /**
+   * Which disc an arrow would hit first if nothing else touched it: a
+   * ballistic look-ahead in bonk's own step size (semi-implicit Euler, like
+   * Box2D). Skips the shooter and, in team games, the shooter's teammates
+   * (bonk lets the arrow pass through them). Returns a disc id or null.
+   */
+  function predictTarget(arrow, state, settings, horizon = LOOKAHEAD) {
+    if (!arrow) return null;
+    const teams = !!settings?.tea;
+    const dt = 1 / STEPS_PER_SECOND;
+    const targets = [];
+    eachDisc(state, (id, d) => {
+      if (id === arrow.did) return;
+      if (teams && arrow.team != null && d.team === arrow.team) return;
+      targets.push({ id, x: d.x, y: d.y, xv: d.xv || 0, yv: d.yv || 0, r: discRadius(settings, id) + ARROW_REACH });
+    });
+    if (!targets.length) return null;
+    let x = arrow.x, y = arrow.y;
+    const xv = arrow.xv || 0;
+    let yv = arrow.yv || 0;
+    const steps = Math.max(1, Math.min(horizon, arrow.fte ?? horizon));
+    for (let k = 1; k <= steps; k++) {
+      yv += GRAVITY * dt;
+      x += xv * dt;
+      y += yv * dt;
+      let best = null;
+      for (const t of targets) {
+        // Discs keep their current velocity: most stand on platforms or
+        // steer, so gravity would push them through the floor.
+        t.x += t.xv * dt;
+        t.y += t.yv * dt;
+        const dx = t.x - x, dy = t.y - y;
+        const dist2 = dx * dx + dy * dy;
+        if (dist2 <= t.r * t.r && (!best || dist2 < best.dist2)) best = { id: t.id, dist2 };
+      }
+      if (best) return best.id;
+    }
+    return null;
+  }
+
   function createGameDetector(opts = {}) {
     const bumpWindow = opts.bumpWindow ?? BUMP_WINDOW;
     const arrowWindow = opts.arrowWindow ?? ARROW_WINDOW;
@@ -78,8 +151,8 @@
 
     let prev = null;
     let round = null;            // { rc, startStep, ended }
-    let hits = new Map();        // victim → Map(attacker → { step, kind })
-    let clashes = [];            // { step, a, b }: a's and b's arrows hit each other
+    let hits = new Map();        // victim → Map(attacker → { step, kind, arrow })
+    let clashes = [];            // { step, a, b, ia, ib }: a's arrow ia hit b's arrow ib
 
     function reset() {
       prev = null;
@@ -88,11 +161,11 @@
       clashes = [];
     }
 
-    function noteHit(victim, attacker, step, kind) {
+    function noteHit(victim, attacker, step, kind, arrow) {
       if (victim == null || attacker == null || victim === attacker) return;
       let m = hits.get(victim);
       if (!m) hits.set(victim, (m = new Map()));
-      m.set(attacker, { step, kind });
+      m.set(attacker, { step, kind, arrow: arrow ?? null });
     }
 
     function windowFor(kind) {
@@ -101,6 +174,17 @@
 
     function teamOf(state, id) {
       return state?.discs?.[id]?.team ?? prev?.discs?.[id]?.team ?? state?.players?.[id]?.team ?? null;
+    }
+
+    // Players whose arrows hit arrow `index` since it was fired (at `firedAt`).
+    function clashedWith(index, firedAt) {
+      const out = [];
+      for (const c of clashes) {
+        if (c.step < firedAt) continue;
+        if (c.ia === index) out.push(c.b);
+        else if (c.ib === index) out.push(c.a);
+      }
+      return out;
     }
 
     function step(c) {
@@ -126,15 +210,38 @@
         bumpedBy.set(a, b);
         bumpedBy.set(b, a);
       }
-      const arrowBy = new Map();
+      const arrowBy = new Map();     // victim → { shooter, arrow }
       for (const h of extra.arrowHits || []) {
-        noteHit(h.victim, h.shooter, n, 'arrow');
-        arrowBy.set(h.victim, h.shooter);
+        noteHit(h.victim, h.shooter, n, 'arrow', h.arrow);
+        arrowBy.set(h.victim, { shooter: h.shooter, arrow: h.arrow ?? null });
       }
-      for (const [a, b] of extra.arrowClashes || []) {
-        if (a != null && b != null && a !== b) clashes.push({ step: n, a, b });
+
+      // ── Arrow clashes: remember them (deflections) and look for blocks ──
+      const seenPairs = new Set();
+      for (const raw of extra.arrowClashes || []) {
+        const cl = Array.isArray(raw) ? { a: raw[0], b: raw[1], ia: null, ib: null } : raw;
+        if (cl.a == null || cl.b == null || cl.a === cl.b) continue;
+        const pairKey = cl.ia != null && cl.ib != null ? [cl.ia, cl.ib].sort((x, y) => x - y).join(':') : null;
+        if (pairKey && seenPairs.has(pairKey)) continue; // one contact can be reported more than once
+        if (pairKey) seenPairs.add(pairKey);
+        clashes.push({ step: n, a: cl.a, b: cl.b, ia: cl.ia, ib: cl.ib });
+
+        // Blocks: each side's arrow may have stopped the other's.
+        if (!prev || !prev.projectiles) continue;
+        for (const [blocker, blockedIdx, shooter] of [[cl.a, cl.ib, cl.b], [cl.b, cl.ia, cl.a]]) {
+          if (blockedIdx == null) continue;
+          const blockerTeam = teamOf(state, blocker);
+          if (teams && blockerTeam != null && blockerTeam === teamOf(state, shooter)) continue;
+          const blocked = prev.projectiles[blockedIdx];
+          if (!blocked || blocked.did !== shooter) continue;
+          const target = predictTarget(blocked, prev, settings);
+          if (target == null) continue;
+          const protects = target === blocker || (teams && blockerTeam != null && teamOf(state, target) === blockerTeam);
+          if (!protects) continue;
+          events.push({ type: 'block', step: n, round: round.rc, blocker, shooter, target });
+        }
       }
-      if (clashes.length && n - clashes[0].step > ARROW_LIFE) clashes = clashes.filter((c) => n - c.step <= ARROW_LIFE);
+      if (clashes.length && n - clashes[0].step > ARROW_LIFE) clashes = clashes.filter((x) => n - x.step <= ARROW_LIFE);
 
       // ── Deaths ─────────────────────────────────────────────────────────
       for (const d of state.discDeaths || []) {
@@ -142,9 +249,11 @@
         const victim = d.i;
         let killer = null;
         let via = null;
+        let killArrow = null;        // the killing arrow's index, when known
 
         if (settings?.mo === 'ard' && d.m === 1 && arrowBy.has(victim)) {
-          killer = arrowBy.get(victim);
+          killer = arrowBy.get(victim).shooter;
+          killArrow = arrowBy.get(victim).arrow;
           via = 'arrow';
         } else if (bumpedBy.has(victim)) {
           killer = bumpedBy.get(victim);
@@ -157,10 +266,11 @@
           } else if (arrowCredit) {
             let best = null;
             for (const [att, h] of hits.get(victim) || []) {
-              if (h.kind === 'arrow' && n - h.step <= arrowWindow && (!best || h.step > best.step)) best = { att, step: h.step };
+              if (h.kind === 'arrow' && n - h.step <= arrowWindow && (!best || h.step > best.step)) best = { att, step: h.step, arrow: h.arrow };
             }
             if (best) {
               killer = best.att;
+              killArrow = best.arrow;
               via = 'arrow';
             }
           }
@@ -179,10 +289,18 @@
             if (canAssist(att)) assisters.push(att);
           }
           if (via === 'arrow') {
-            for (const c of clashes) {
-              if (n - c.step > ARROW_LIFE) continue;
-              const other = c.a === killer ? c.b : c.b === killer ? c.a : null;
-              if (other == null || !canAssist(other)) continue;
+            let others;
+            if (killArrow != null) {
+              // The exact arrow: only clashes since it was fired.
+              const live = prev?.projectiles?.[killArrow];
+              const firedAt = live && live.fte != null ? n - (ARROW_LIFE - live.fte) - 1 : n - ARROW_LIFE;
+              others = clashedWith(killArrow, firedAt);
+            } else {
+              // Index unknown: any of the killer's arrows.
+              others = clashes.filter((x) => x.a === killer || x.b === killer).map((x) => (x.a === killer ? x.b : x.a));
+            }
+            for (const other of others) {
+              if (!canAssist(other)) continue;
               if (!deflectors.includes(other)) deflectors.push(other);
               if (!assisters.includes(other)) assisters.push(other);
             }
@@ -244,7 +362,9 @@
   return {
     createGameDetector,
     classifyMode,
+    predictTarget,
     BUILT_IN_MODES,
+    ARROW_MODES,
     BUMP_WINDOW,
     ARROW_WINDOW,
     ARROW_LIFE,

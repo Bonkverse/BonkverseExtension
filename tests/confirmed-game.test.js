@@ -184,6 +184,33 @@ test("a finished game snapshots cleanly for saved history", () => {
   assert.equal(H.isFinished(game), true);
   const snap = JSON.parse(JSON.stringify(H.snapshotGame(game, kt)));
   assert.equal(snap.winnerName, "Ana");
-  assert.deepEqual(snap.rounds[0].kills[0], { killerName: "Ana", victimName: "Ben", assisterNames: ["Cy"], cause: "out of bounds" });
+  assert.deepEqual(snap.rounds[0].kills[0], { killerName: "Ana", victimName: "Ben", assisterNames: ["Cy"], deflectorNames: [], cause: "out of bounds" });
+  assert.deepEqual(snap.rounds[0].blocks, []);
   assert.deepEqual(snap.finalScores, [{ name: "Ana", score: 1 }]);
+});
+
+test("a block shows right away, is confirmed once, and lands in the round", () => {
+  const g = playedGame();
+  const kt = g.win.top.bonkKillTracker;
+  const settings = { map: {}, gt: 2, wl: 3, q: false, tl: false, tea: false, ga: "b", mo: "ard", bal: [] };
+  const discs = { 0: { x: 0, y: 0, xv: 0, yv: 0, team: 1 }, 1: { x: 20, y: 0, xv: 0, yv: 0, team: 1 }, 2: { x: 10, y: -8, xv: 0, yv: 0, team: 1 } };
+  const before = { rc: 1, fte: -1, lscr: -1, scores: [], discs, discDeaths: [], projectiles: [null, { x: 19, y: -3, xv: -30, yv: -1.6, fte: 140, did: 1, team: 1 }] };
+  const after = { ...before, projectiles: [] };
+  const extra = { bumps: [], arrowHits: [], arrowClashes: [{ a: 0, b: 1, ia: 0, ib: 1 }] };
+  const live = [];
+  const confirmed = [];
+  g.win.bonkverse.on("blockLive", (b) => live.push(b));
+  g.win.bonkverse.on("block", (b) => confirmed.push(b));
+  const s1 = { step: 500, state: before, settings, extra: { bumps: [], arrowHits: [], arrowClashes: [] } };
+  const s2 = { step: 501, state: after, settings, extra };
+  kt.onHeadStep(s1);
+  kt.onHeadStep(s2);
+  assert.equal(live.length, 1);
+  assert.equal(kt.getRows().find((r) => r.player === "Ana").blocks, 1);
+  assert.equal(kt.pendingFeedEvents.at(-1).kind, "block");
+  kt.onConfirmedStep(s1);
+  kt.onConfirmedStep(s2);
+  assert.equal(confirmed.length, 1);
+  assert.equal(kt.getRows().find((r) => r.player === "Ana").blocks, 1, "not counted twice");
+  assert.equal(kt._currentRound.blocks[0].confirmed, true);
 });
