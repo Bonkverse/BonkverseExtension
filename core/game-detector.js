@@ -32,6 +32,14 @@
  * Assisters: every other player whose hit on the victim is still inside the
  * window for that kind of hit when the victim dies. FFA counts. Never the
  * killer, the victim, or (in team games) the victim's teammates. Once each.
+ *
+ * Arrow deflections (owner, 2026-11-28: "what Death Arrows players call an
+ * assist"): arrows bounce off each other, with no team or no-collide
+ * exception. When an arrow kill happens, every other player whose arrow hit
+ * one of the killer's arrows in the last ARROW_LIFE steps (an arrow lives
+ * 150 steps, so the deflected arrow can't be older) assists, under the same
+ * exclusions. Arrays are rebuilt each step, so arrows aren't tracked one by
+ * one: a clash with any of the killer's arrows counts.
  */
 (function (root, factory) {
   const api = factory();
@@ -41,6 +49,7 @@
   const STEPS_PER_SECOND = 30;
   const BUMP_WINDOW = 120;   // bonk's own lht for a bump
   const ARROW_WINDOW = 120;  // our choice: bonk keeps no timer for arrow hits
+  const ARROW_LIFE = 150;    // an arrow's lifetime in steps (fte: 150)
   const ROUND_END_FTE = 90;  // Physics.fte
 
   const DEATH_CAUSE = { 1: 'death zone', 3: 'cap zone', 4: 'out of bounds' };
@@ -70,11 +79,13 @@
     let prev = null;
     let round = null;            // { rc, startStep, ended }
     let hits = new Map();        // victim → Map(attacker → { step, kind })
+    let clashes = [];            // { step, a, b }: a's and b's arrows hit each other
 
     function reset() {
       prev = null;
       round = null;
       hits = new Map();
+      clashes = [];
     }
 
     function noteHit(victim, attacker, step, kind) {
@@ -103,6 +114,7 @@
       if (!round || state.rc !== round.rc) {
         round = { rc: state.rc, startStep: n, ended: false };
         hits = new Map();
+        clashes = [];
         events.push({ type: 'roundStart', round: state.rc, step: n, mode: classifyMode(settings) });
       }
 
@@ -119,6 +131,10 @@
         noteHit(h.victim, h.shooter, n, 'arrow');
         arrowBy.set(h.victim, h.shooter);
       }
+      for (const [a, b] of extra.arrowClashes || []) {
+        if (a != null && b != null && a !== b) clashes.push({ step: n, a, b });
+      }
+      if (clashes.length && n - clashes[0].step > ARROW_LIFE) clashes = clashes.filter((c) => n - c.step <= ARROW_LIFE);
 
       // ── Deaths ─────────────────────────────────────────────────────────
       for (const d of state.discDeaths || []) {
@@ -153,14 +169,26 @@
 
         const victimTeam = teamOf(state, victim);
         const assisters = [];
+        const deflectors = [];
         if (killer != null) {
+          const canAssist = (att) =>
+            att !== killer && att !== victim &&
+            !(teams && victimTeam != null && teamOf(state, att) === victimTeam);
           for (const [att, h] of hits.get(victim) || []) {
-            if (att === killer || att === victim) continue;
             if (n - h.step > windowFor(h.kind)) continue;
-            if (teams && victimTeam != null && teamOf(state, att) === victimTeam) continue;
-            assisters.push(att);
+            if (canAssist(att)) assisters.push(att);
+          }
+          if (via === 'arrow') {
+            for (const c of clashes) {
+              if (n - c.step > ARROW_LIFE) continue;
+              const other = c.a === killer ? c.b : c.b === killer ? c.a : null;
+              if (other == null || !canAssist(other)) continue;
+              if (!deflectors.includes(other)) deflectors.push(other);
+              if (!assisters.includes(other)) assisters.push(other);
+            }
           }
           assisters.sort((x, y) => x - y);
+          deflectors.sort((x, y) => x - y);
         }
 
         events.push({
@@ -170,6 +198,7 @@
           victim,
           killer,
           assisters,
+          deflectors,
           via,
           deathType: d.m,
           cause: via === 'arrow' && d.m === 1 && settings?.mo === 'ard' ? 'arrow' : (DEATH_CAUSE[d.m] || 'unknown'),
@@ -218,6 +247,7 @@
     BUILT_IN_MODES,
     BUMP_WINDOW,
     ARROW_WINDOW,
+    ARROW_LIFE,
     STEPS_PER_SECOND,
     ROUND_END_FTE,
   };

@@ -16,7 +16,7 @@ function game({ mo = "b", tea = false, gt = 2, wl = 3, teams = {} } = {}) {
   for (const id of [0, 1, 2, 3]) discs[id] = { team: teams[id] ?? 1, lhid: -1, lht: 0 };
   const events = [];
 
-  function step({ bumps = [], arrowHits = [], deaths = [], lhid = {}, endRound } = {}) {
+  function step({ bumps = [], arrowHits = [], arrowClashes = [], deaths = [], lhid = {}, endRound } = {}) {
     for (const [id, v] of Object.entries(lhid)) Object.assign(discs[id], v);
     if (endRound !== undefined) {
       fte = 90;
@@ -29,7 +29,7 @@ function game({ mo = "b", tea = false, gt = 2, wl = 3, teams = {} } = {}) {
       discDeaths: deaths.map((d) => ({ f: 0, m: 4, ...d })),
     };
     for (const d of deaths) delete discs[d.i];
-    events.push(...det.step({ step: n++, state, settings, extra: { bumps, arrowHits } }));
+    events.push(...det.step({ step: n++, state, settings, extra: { bumps, arrowHits, arrowClashes } }));
   }
   function wait(k) { for (let i = 0; i < k; i++) step(); }
   function nextRound() {
@@ -156,4 +156,46 @@ test("only bonk's built-in modes count", () => {
   assert.equal(classifyMode({ ...base, mo: "f", ga: "f" }).builtIn, false, "Football isn't hooked yet");
   assert.equal(classifyMode({ ...base, mo: "gmm" }).builtIn, false);
   assert.equal(classifyMode({ ...base, mo: "b", GMMode: {} }).builtIn, false, "unknown settings mean a mod");
+});
+
+test("Death Arrows: an arrow that deflects the killing arrow assists", () => {
+  const g = game({ mo: "ard" });
+  g.step({ arrowClashes: [[3, 0]] }); // player 3's arrow knocks player 0's arrow
+  g.wait(30);
+  g.step({ arrowHits: [{ shooter: 0, victim: 1 }], deaths: [{ i: 1, m: 1 }] });
+  const k = g.kills()[0];
+  assert.equal(k.killer, 0);
+  assert.deepEqual(k.assisters, [3]);
+  assert.deepEqual(k.deflectors, [3]);
+});
+
+test("Death Arrows: deflections count with player collisions off (no bumps at all)", () => {
+  const g = game({ mo: "ard" });
+  g.step({ arrowClashes: [[0, 2]] }); // 0's arrow hits 2's arrow, then 2's arrow kills 1
+  g.step({ arrowHits: [{ shooter: 2, victim: 1 }], deaths: [{ i: 1, m: 1 }] });
+  assert.equal(g.kills()[0].killer, 2);
+  assert.deepEqual(g.kills()[0].assisters, [0]);
+});
+
+test("deflections: not older than an arrow lives, never the victim, own arrows don't count", () => {
+  const g = game({ mo: "ard" });
+  g.step({ arrowClashes: [[3, 0]] });
+  g.wait(160); // longer than an arrow's 150-step life
+  g.step({ arrowClashes: [[1, 0], [0, 0]] }); // the victim's own arrow, and 0's two arrows
+  g.step({ arrowHits: [{ shooter: 0, victim: 1 }], deaths: [{ i: 1, m: 1 }] });
+  assert.deepEqual(g.kills()[0].assisters, []);
+});
+
+test("deflections: a victim's teammate's arrow doesn't assist in team games", () => {
+  const g = game({ mo: "ard", tea: true, teams: { 0: 2, 1: 3, 2: 3, 3: 2 } });
+  g.step({ arrowClashes: [[2, 0], [3, 0]] });
+  g.step({ arrowHits: [{ shooter: 0, victim: 1 }], deaths: [{ i: 1, m: 1 }] });
+  assert.deepEqual(g.kills()[0].assisters, [3]);
+});
+
+test("bump kills don't pick up arrow deflections", () => {
+  const g = game({ mo: "ard" });
+  g.step({ arrowClashes: [[3, 0]] });
+  g.step({ bumps: [[0, 1]], deaths: [{ i: 1 }] });
+  assert.deepEqual(g.kills()[0].assisters, []);
 });

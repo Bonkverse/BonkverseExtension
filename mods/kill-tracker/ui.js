@@ -139,7 +139,10 @@
     }
     addFeedRow('kill', '⚔️', `${raw.killerName} killed ${raw.victimName}`);
     if (raw.assisterNames?.length) {
-      addFeedRow('assist', '🤝', `${raw.assisterNames.join(', ')} assisted`);
+      // "(deflect)" marks an assist made by knocking the killing arrow.
+      const deflect = new Set(raw.deflectorNames || []);
+      const names = raw.assisterNames.map((n) => (deflect.has(n) ? `${n} (deflect)` : n));
+      addFeedRow('assist', '🤝', `${names.join(', ')} assisted`);
     }
   }
 

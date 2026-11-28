@@ -495,6 +495,7 @@
           victim: ev.victim, victimName: this.getName(ev.victim),
           killer: ev.killer, killerName: ev.killer != null ? this.getName(ev.killer) : null,
           assisters: ev.assisters || [], assisterNames: (ev.assisters || []).map((a) => this.getName(a)),
+          deflectors: ev.deflectors || [], deflectorNames: (ev.deflectors || []).map((a) => this.getName(a)),
           via: ev.via, deathType: ev.deathType, cause: ev.cause,
         };
       },
@@ -723,8 +724,8 @@ if (window.__bonkversePostHook) {
     // attach them to the step's output (they are re-noted on re-simulation).
     // We only keep contacts bonk left enabled: bonk disables teammate bumps in
     // team games, bumps when player collisions are off, and arrows hitting
-    // their own shooter or a teammate.
-    let sideChannel = { bumps: [], arrowHits: [] };
+    // their own shooter or a teammate. Arrow-on-arrow contacts are always on.
+    let sideChannel = { bumps: [], arrowHits: [], arrowClashes: [] };
     let _patchedListener = null;
 
     function _patchContactListener() {
@@ -745,6 +746,9 @@ if (window.__bonkversePostHook) {
             sideChannel.arrowHits.push({ shooter: a.discID, victim: b.arrayID });
           } else if (b.type === 'arrow' && a.type === 'disc') {
             sideChannel.arrowHits.push({ shooter: b.discID, victim: a.arrayID });
+          } else if (a.type === 'arrow' && b.type === 'arrow') {
+            // Arrows bounce off each other (bonk never turns this off).
+            sideChannel.arrowClashes.push([a.discID, b.discID]);
           }
         } catch (_) {}
         return result;
@@ -769,7 +773,7 @@ if (window.__bonkversePostHook) {
       }
 
       PhysicsClass.prototype.step = function (oldState, inputs, adminInputs, _len, gameSettings) {
-        sideChannel = { bumps: [], arrowHits: [] };
+        sideChannel = { bumps: [], arrowHits: [], arrowClashes: [] };
         _patchContactListener();
         const newState = _stepOLD.apply(this, arguments);
         // contactListener is created lazily inside the first step call.
