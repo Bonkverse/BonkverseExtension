@@ -358,6 +358,8 @@
       onSessionEnd() {
         for (const live of this._live.values()) this._retract(live);
         this._live.clear();
+        // Left before the match had a winner.
+        if (this._currentGame && this._currentGame.winnerId == null) this._currentGame.abandoned = true;
       },
 
       _applyLiveDeath(ev) {

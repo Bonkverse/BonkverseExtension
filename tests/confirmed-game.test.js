@@ -151,3 +151,24 @@ test("a rollback that undoes a kill takes it back", () => {
   assert.equal(g.win.top.bonkKillTracker.session.games[0].rounds[0].kills.length, 0);
   assert.equal(g.kills.length, 0);
 });
+
+test("leaving mid-match marks the game abandoned right away", () => {
+  const g = playedGame();
+  g.win.__script = {};
+  g.run(0, 100);
+  const game = g.win.top.bonkKillTracker.session.games[0];
+  assert.equal(game.abandoned, false);
+  assert.equal(game.rounds[0].endStep, undefined, "round still in progress, not a draw");
+  g.session.destroy();
+  assert.equal(game.abandoned, true);
+});
+
+test("a finished match isn't marked abandoned when you leave", () => {
+  const g = playedGame();
+  g.win.__script = { 60: { endRound: 0 } };
+  g.run(0, 200);
+  g.session.destroy();
+  const game = g.win.top.bonkKillTracker.session.games[0];
+  assert.equal(game.winnerName, "Ana");
+  assert.equal(game.abandoned, false);
+});
