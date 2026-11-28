@@ -1,0 +1,153 @@
+// End to end: a fake alpha2s.js goes through our injector, a fake session
+// plays a round with a rollback, and the Kill Tracker sees each kill once.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("vm");
+const { makePage, load, GAME_SCRIPTS } = require("./helpers/page");
+
+// Q is the physics class (found by `;Q[1]={discs:`), LH the session handler
+// (found by `new LH(null)`). step() reads window.__script[n] for what
+// happens at step n: bumps (through the contact listener), deaths, round end.
+const FAKE_BONK = `(function(f){f()})(function(){
+var Q=function(){};
+Q.prototype.step=function(s,inputs,admin,len,gs){
+  if(!Q.contactListener)Q.contactListener={BeginContact:function(){}};
+  var n=s.n+1, ev=(window.__script||{})[n]||{};
+  var discs={};
+  for(var id in s.discs){var d=s.discs[id];discs[id]={team:d.team,lhid:d.lhid,lht:d.lht>0?d.lht-1:0};if(discs[id].lht==0)discs[id].lhid=-1;}
+  (ev.bumps||[]).forEach(function(p){
+    var c={IsEnabled:function(){return true},GetFixtureA:function(){return{GetBody:function(){return{GetUserData:function(){return{type:'disc',arrayID:p[0]}}}}}},GetFixtureB:function(){return{GetBody:function(){return{GetUserData:function(){return{type:'disc',arrayID:p[1]}}}}}}};
+    Q.contactListener.BeginContact(c);
+    discs[p[0]].lhid=p[1];discs[p[0]].lht=120;discs[p[1]].lhid=p[0];discs[p[1]].lht=120;
+  });
+  var deaths=[];(ev.deaths||[]).forEach(function(i){deaths.push({i:i,f:0,m:4});delete discs[i];});
+  var scores=s.scores.slice(),fte=s.fte>0?s.fte-1:s.fte,lscr=s.lscr;
+  if(ev.endRound!=null){fte=90;lscr=ev.endRound;scores[ev.endRound]=(scores[ev.endRound]||0)+1;}
+  return {n:n,rc:s.rc,fte:fte,lscr:lscr,scores:scores,discs:discs,discDeaths:deaths,players:s.players};
+};
+Q[1]={discs:[]};
+function LH(room){this.go=function(){};this.goInProgress=function(){};this.destroy=function(){};}
+if(false){new LH(null);}
+window.__Q=function(){return Q};
+window.__LH=function(){return LH};
+});`;
+
+function playedGame({ lag } = {}) {
+  const win = makePage("game");
+  load(win, ...GAME_SCRIPTS);
+  const out = win.bonkCodeInjectors[0](FAKE_BONK);
+  assert.ok(win.bonkverse.hooks.found.includes("GenericGameSessionHandler"));
+  vm.runInContext(out, win);
+
+  const kills = [];
+  win.bonkverse.on("kill", (k) => kills.push(k));
+  const ended = [];
+  win.bonkverse.on("matchEnd", (m) => ended.push(m));
+
+  const LH = win.__LH();
+  const Q = win.__Q();
+  const session = new LH({ room: true });
+  const physics = new Q();
+  const settings = { map: {}, gt: 2, wl: 1, q: false, tl: false, tea: false, ga: "b", mo: "b", bal: [] };
+  const players = [{ userName: "Ana" }, { userName: "Ben" }, { userName: "Cy" }];
+  const steps = [{ n: 0, rc: 1, fte: -1, lscr: -1, scores: [], players, discs: { 0: { team: 1, lhid: -1, lht: 0 }, 1: { team: 1, lhid: -1, lht: 0 }, 2: { team: 1, lhid: -1, lht: 0 } }, discDeaths: [] }];
+  session.go(steps[0], 0, 0, 0, settings, players, []);
+  const run = (from, to) => {
+    for (let i = from; i < to; i++) steps[i + 1] = physics.step(steps[i], [], null, 30, settings, 1, false, null);
+  };
+  return { win, kills, ended, session, run, lag };
+}
+
+test("a kill seen twice because of a rollback counts once, with its assist", () => {
+  const g = playedGame();
+  g.win.__script = { 45: { bumps: [[2, 1]] }, 50: { bumps: [[0, 1]], deaths: [1] }, 100: { endRound: 0 } };
+  g.run(0, 70);
+  g.run(40, 70); // a late input: bonk re-simulates 40..70
+  g.run(70, 250);
+  assert.equal(g.kills.length, 1);
+  assert.equal(g.kills[0].killerName, "Ana");
+  assert.equal(g.kills[0].victimName, "Ben");
+  assert.deepEqual([...g.kills[0].assisterNames], ["Cy"]);
+  const kt = g.win.top.bonkKillTracker;
+  assert.deepEqual(JSON.parse(JSON.stringify(kt.getRows().map((r) => [r.player, r.kills, r.deaths, r.assists]))), [
+    ["Ana", 1, 0, 0],
+    ["Cy", 0, 0, 1],
+    ["Ben", 0, 1, 0],
+  ]);
+  assert.equal(g.ended.length, 1);
+  assert.equal(g.ended[0].winnerName, "Ana");
+  assert.equal(kt.session.games[0].rounds[0].winnerName, "Ana");
+});
+
+test("leaving the game hands out the last unconfirmed steps", () => {
+  const g = playedGame();
+  g.win.__script = { 10: { bumps: [[0, 1]], deaths: [1] } };
+  g.run(0, 20); // fewer steps than the confirmation lag
+  assert.equal(g.kills.length, 0);
+  g.session.destroy();
+  assert.equal(g.kills.length, 1);
+});
+
+test("the main-menu tutorial handler isn't tracked", () => {
+  const g = playedGame();
+  const tutorial = new (g.win.__LH())(null);
+  const before = g.win.top.bonkKillTracker.session.games.length;
+  tutorial.go({ n: 0 }, 0, 0, 0, { mo: "b" }, [], []);
+  assert.equal(g.win.top.bonkKillTracker.session.games.length, before);
+});
+
+test("confirmedStep stays inside the game frame", () => {
+  const g = playedGame();
+  g.win.__script = {};
+  g.run(0, 200);
+  assert.ok(!g.win.top.messages.some((m) => m.data.event === "confirmedStep"));
+});
+
+// ── Live pass: the Kill Tracker updates on the newest step ───────────────
+
+const rows = (win) => JSON.parse(JSON.stringify(win.top.bonkKillTracker.getRows().map((r) => [r.player, r.kills, r.deaths, r.assists])));
+
+test("a kill shows in the Kill Tracker right away and counts as confirmed later", () => {
+  const g = playedGame();
+  const live = [];
+  g.win.bonkverse.on("killLive", (k) => live.push(k));
+  g.win.__script = { 50: { bumps: [[0, 1]], deaths: [1] } };
+  g.run(0, 51); // the kill step is the newest step: no wait
+  assert.equal(live.length, 1);
+  assert.deepEqual(rows(g.win), [["Ana", 1, 0, 0], ["Ben", 0, 1, 0]]);
+  assert.equal(g.win.top.bonkKillTracker.pendingFeedEvents.length, 1, "feed line queued");
+  assert.equal(g.kills.length, 0, "not confirmed yet");
+  g.run(51, 200);
+  assert.equal(g.kills.length, 1, "confirmed once");
+  assert.deepEqual(rows(g.win), [["Ana", 1, 0, 0], ["Ben", 0, 1, 0]], "no double count");
+  assert.equal(g.win.top.bonkKillTracker.session.games[0].rounds[0].kills[0].confirmed, true);
+});
+
+test("a rollback that changes the killer corrects the Kill Tracker", () => {
+  const g = playedGame();
+  const corrected = [];
+  g.win.bonkverse.on("killCorrected", (c) => corrected.push(c));
+  g.win.__script = { 50: { bumps: [[0, 1]], deaths: [1] } };
+  g.run(0, 60);
+  assert.deepEqual(rows(g.win), [["Ana", 1, 0, 0], ["Ben", 0, 1, 0]]);
+  // A late input: it was really Cy who bumped Ben. bonk re-simulates 40..60.
+  g.win.__script = { 50: { bumps: [[2, 1]], deaths: [1] } };
+  g.run(40, 200);
+  assert.deepEqual(rows(g.win), [["Cy", 1, 0, 0], ["Ben", 0, 1, 0]]);
+  assert.equal(corrected.length, 1);
+  assert.equal(corrected[0].removed.killerName, "Ana");
+  assert.equal(corrected[0].added.killerName, "Cy");
+  assert.equal(g.kills.length, 1);
+  assert.equal(g.kills[0].killerName, "Cy");
+});
+
+test("a rollback that undoes a kill takes it back", () => {
+  const g = playedGame();
+  g.win.__script = { 50: { bumps: [[0, 1]], deaths: [1] } };
+  g.run(0, 60);
+  g.win.__script = {}; // Ben actually survived
+  g.run(40, 200);
+  assert.deepEqual(rows(g.win), []);
+  assert.equal(g.win.top.bonkKillTracker.session.games[0].rounds[0].kills.length, 0);
+  assert.equal(g.kills.length, 0);
+});

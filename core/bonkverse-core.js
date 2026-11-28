@@ -1,46 +1,89 @@
 /**
  * Bonkverse — bonkverse-core.js
  *
- * The central namespace. Loaded first on every bonk.io page.
- * Provides: event bus, mod registry, gameframe access helpers.
+ * The central namespace. Loaded first (MAIN world, document_start) in both
+ * bonk.io contexts:
  *
- * Events emitted by game-hooks.js that mods can subscribe to:
+ *   main page   bonk.io/                         mods and their UI live here
+ *   game frame  bonk.io/gameframe-release.html   bonk's game (alpha2s.js) runs here
  *
- *   kill              { victim, victimName, killer, killerName, deathType, cause }
- *   selfKill          { victim, victimName, ... }
- *   death             { victim, victimName, ... }
+ * Each context gets its own window.bonkverse. Game events are emitted in the
+ * game frame; the bridge below forwards them to the main page with
+ * postMessage, so a mod on the main page can simply call bonkverse.on('kill').
+ *
+ * Events emitted by game-hooks.js:
+ *
+ * Game events come from CONFIRMED steps only (core/confirmed-steps.js,
+ * core/game-detector.js), so each one happens exactly once:
+ *
+ *   kill              { step, victim, victimName, killer, killerName,
+ *                       assisters, assisterNames, via, deathType, cause }
+ *   death             { step, victim, victimName, killer: null, ... }
  *   killFeedEvent     { icon, msg, color, raw }
  *   killTrackerReset  {}
  *
- *   roundStart        { round, scores }
- *   roundEnd          { round, winnerId, winnerName, scores }
- *   matchEnd          { winnerId, winnerName, scores }
+ *   roundStart        { round, step, scores, mode: { mode, builtIn, reason } }
+ *   roundEnd          { round, step, winnerId, winnerName, scores }
+ *   matchEnd          { winnerId, winnerName, scores, gameNumber }
  *
- *   gameStart         {}   (go() was called — full reset)
- *   joinedMidGame     {}   (goInProgress() was called)
+ *   gameStart         { step, joinedMidGame, mode }   (go()/goInProgress())
+ *   joinedMidGame     { step }
+ *   gameSessionEnd    { gameNumber }   (left the game)
+ *   confirmedStep     { step, inputs, state, settings }   (game frame only)
+ *   lateCorrection    { step, confirmed }   (a late input changed a confirmed step)
  *
  *   lobbySettingsUpdate  { settings }
- *   networkEngineCreated { engine }
+ *   networkEngineCreated { engine }        (game frame only; not cloneable)
+ *   hooksStatus          { status, found, missing, reason }   (sticky, see below)
  *   modLoaded            { name }
  */
 
 (function () {
-  if (window.bonkverse) return;
+  if (window.bonkverse && window.bonkverse.__core) return;
 
-  const currentScript = document.currentScript;
-  const version = currentScript
-    ? new URL(currentScript.src).searchParams.get('v') || 'dev'
-    : 'dev';
+  const BRIDGE_CHANNEL = 'bonkverse:v1';
+
+  // Events whose latest payload is remembered, so a listener that subscribes
+  // late (e.g. a mod that starts after the game frame reported its hooks)
+  // still gets called once with the last value.
+  const STICKY_EVENTS = new Set(['hooksStatus']);
+
+  // The extension version is written onto <html data-bonkverse-version> by
+  // core/version.js (an isolated-world content script, the only kind that can
+  // read the manifest). Read it lazily: the two scripts start at about the
+  // same time and their order isn't guaranteed.
+  function readVersion() {
+    return document.documentElement?.dataset?.bonkverseVersion || 'dev';
+  }
+
+  function detectRole() {
+    if (window.top === window) return 'main';
+    if (location.pathname.includes('gameframe')) return 'game';
+    return 'other';
+  }
 
   const bonkverse = {
-    version,
+    __core: true,
+    get version() {
+      return readVersion();
+    },
+    role: detectRole(),
     mods: [],
     _events: {},
+    _sticky: {},
+    _unclonable: new Set(),
 
     // ── Event bus ────────────────────────────────────────────────────────
     on(eventName, callback) {
       if (!this._events[eventName]) this._events[eventName] = [];
       this._events[eventName].push(callback);
+      if (STICKY_EVENTS.has(eventName) && eventName in this._sticky) {
+        try {
+          callback(this._sticky[eventName]);
+        } catch (err) {
+          console.error(`[Bonkverse] Listener error in "${eventName}"`, err);
+        }
+      }
     },
 
     off(eventName, callback) {
@@ -48,16 +91,49 @@
       this._events[eventName] = this._events[eventName].filter((cb) => cb !== callback);
     },
 
-    emit(eventName, payload) {
+    /** Last payload of a sticky event, or undefined. */
+    last(eventName) {
+      return this._sticky[eventName];
+    },
+
+    emit(eventName, payload, _fromBridge) {
+      if (STICKY_EVENTS.has(eventName)) this._sticky[eventName] = payload;
+
       const listeners = this._events[eventName];
-      if (!listeners) return;
-      for (const listener of listeners) {
-        try {
-          listener(payload);
-        } catch (err) {
-          console.error(`[Bonkverse] Listener error in "${eventName}"`, err);
+      if (listeners) {
+        for (const listener of listeners.slice()) {
+          try {
+            listener(payload);
+          } catch (err) {
+            console.error(`[Bonkverse] Listener error in "${eventName}"`, err);
+          }
         }
       }
+
+      if (!_fromBridge && this.role === 'game') this._forward(eventName, payload);
+    },
+
+    // ── Bridge: game frame → main page ───────────────────────────────────
+    _forward(eventName, payload) {
+      if (this._unclonable.has(eventName)) return;
+      try {
+        window.top.postMessage({ channel: BRIDGE_CHANNEL, event: eventName, payload }, location.origin);
+      } catch (err) {
+        // DataCloneError: payload holds game objects (functions, class
+        // instances). Those events stay inside the game frame.
+        this._unclonable.add(eventName);
+      }
+    },
+
+    _listenToGameFrame() {
+      window.addEventListener('message', (e) => {
+        if (e.origin !== location.origin) return;
+        const data = e.data;
+        if (!data || data.channel !== BRIDGE_CHANNEL || typeof data.event !== 'string') return;
+        const frame = this.getGameframeWindow();
+        if (!frame || e.source !== frame) return;
+        this.emit(data.event, data.payload, true);
+      });
     },
 
     // ── Mod registry ─────────────────────────────────────────────────────
@@ -67,7 +143,6 @@
 
     // ── Gameframe helpers ─────────────────────────────────────────────────
     // bonk.io runs the actual game inside an iframe (#maingameframe).
-    // These helpers let main-page code safely reach into it.
 
     getGameframeWindow() {
       try {
@@ -94,6 +169,14 @@
     },
   };
 
+  if (bonkverse.role === 'main') bonkverse._listenToGameFrame();
+
+  // Keep anything an earlier script stored on window.bonkverse (e.g. mod
+  // state), without letting it replace the core's own methods.
+  const earlier = window.bonkverse || {};
+  for (const key of Object.keys(earlier)) {
+    if (!(key in bonkverse)) bonkverse[key] = earlier[key];
+  }
   window.bonkverse = bonkverse;
-  console.log(`[Bonkverse] Core v${version} ready.`);
+  console.log(`[Bonkverse] Core ready (${bonkverse.role}).`);
 })();

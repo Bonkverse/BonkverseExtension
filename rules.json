@@ -1,0 +1,14 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": { "extensionPath": "/core/run-injectors.js" }
+    },
+    "condition": {
+      "urlFilter": "||bonk.io/js/alpha2s.js",
+      "resourceTypes": ["script"]
+    }
+  }
+]
