@@ -16,20 +16,54 @@ test("manifest.json is the only version source", () => {
   assert.equal(pkg.version, source.version, "package.json version should match manifest.json");
 });
 
+const allScripts = (m) => m.content_scripts.flatMap((c) => c.js || []);
+
 test("release builds drop the (dev) suffix and dev-only mods", () => {
   const m = buildManifest(source, "chrome");
   assert.equal(m.name, "Bonkverse");
-  const resources = m.web_accessible_resources.flatMap((w) => w.resources);
+  const files = [...m.web_accessible_resources.flatMap((w) => w.resources), ...allScripts(m)];
   for (const d of DEV_ONLY_DIRS) {
-    assert.ok(!resources.some((r) => r.startsWith(d)), `${d} should not be web-accessible in release`);
+    assert.ok(!files.some((r) => r.startsWith(d)), `${d} should not ship in release`);
   }
 });
 
 test("dev builds keep the (dev) name and dev-only mods", () => {
   const m = buildManifest(source, "chrome", { dev: true });
   assert.match(m.name, /\(dev\)$/);
-  const resources = m.web_accessible_resources.flatMap((w) => w.resources);
-  assert.ok(resources.some((r) => r.startsWith("mods/tournament")));
+  assert.ok(allScripts(m).some((r) => r.startsWith("mods/tournament")));
+});
+
+test("page scripts run in the MAIN world, core first and boot last", () => {
+  const pageLists = source.content_scripts.filter((c) => c.world === "MAIN");
+  assert.equal(pageLists.length, 2, "one list for the game frame, one for the main page");
+  for (const cs of pageLists) {
+    assert.equal(cs.js[0], "core/bonkverse-core.js");
+    assert.equal(cs.js.at(-1), "boot.js");
+    assert.equal(cs.run_at, "document_start");
+  }
+  const game = pageLists.find((c) => c.matches.some((u) => u.includes("gameframe")));
+  assert.ok(game.js.includes("core/game-hooks.js"));
+  assert.ok(game.all_frames, "the game runs in an iframe");
+});
+
+test("every file the manifest references exists", () => {
+  const files = [
+    ...allScripts(source),
+    ...source.content_scripts.flatMap((c) => c.css || []),
+    source.background.service_worker,
+    source.action.default_popup,
+    ...source.declarative_net_request.rule_resources.map((r) => r.path),
+  ];
+  for (const f of files) assert.ok(fs.existsSync(path.join(ROOT, f)), `${f} is missing`);
+});
+
+test("the alpha2s.js redirect points at a web-accessible runner", () => {
+  const rules = JSON.parse(fs.readFileSync(path.join(ROOT, "rules.json"), "utf8"));
+  const target = rules[0].action.redirect.extensionPath.replace(/^\//, "");
+  assert.ok(fs.existsSync(path.join(ROOT, target)));
+  const resources = source.web_accessible_resources.flatMap((w) => w.resources);
+  assert.ok(resources.includes(target), "redirect targets must be web-accessible");
+  assert.deepEqual(rules[0].condition.resourceTypes, ["script"], "fetch() of alpha2s.js must not be redirected");
 });
 
 test("firefox build uses background scripts and a gecko id", () => {
@@ -38,9 +72,14 @@ test("firefox build uses background scripts and a gecko id", () => {
   assert.equal(m.browser_specific_settings.gecko.id, "bonkverse@bonkverse.io");
 });
 
-test("no unused permissions are declared", () => {
+test("only permissions in use are declared", () => {
   // Permissions are added in the phase that first uses them (RFC-0007 5.11).
-  assert.deepEqual(source.permissions, []);
+  // Phase 1: the alpha2s.js redirect needs declarativeNetRequest.
+  assert.deepEqual(source.permissions, ["declarativeNetRequestWithHostAccess"]);
+});
+
+test("firefox needs 128+ for MAIN-world content scripts", () => {
+  assert.equal(buildManifest(source, "firefox").browser_specific_settings.gecko.strict_min_version, "128.0");
 });
 
 test("buildManifest does not mutate its input", () => {
