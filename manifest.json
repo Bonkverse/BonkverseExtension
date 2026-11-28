@@ -9,7 +9,7 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "permissions": [],
+  "permissions": ["declarativeNetRequestWithHostAccess"],
   "host_permissions": ["https://bonk.io/*"],
   "background": {
     "service_worker": "background.js"
@@ -21,24 +21,51 @@
       "32": "icons/icon32.png"
     }
   },
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "bonkverse_injector",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  },
   "content_scripts": [
     {
       "matches": ["https://bonk.io/*"],
-      "js": ["content.js"],
+      "js": ["core/version.js"],
       "css": ["fonts/jost.css"],
       "run_at": "document_start",
       "all_frames": true
+    },
+    {
+      "matches": ["https://bonk.io/gameframe-release.html*"],
+      "js": ["core/bonkverse-core.js", "core/game-hooks.js", "boot.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://bonk.io/*"],
+      "exclude_matches": ["https://bonk.io/gameframe-release.html*"],
+      "js": [
+        "core/bonkverse-core.js",
+        "core/mod-loader.js",
+        "mods/kill-tracker/ui.js",
+        "mods/kill-tracker/mod.js",
+        "mods/tournament/state.js",
+        "mods/tournament/bracket.js",
+        "mods/tournament/ui.js",
+        "mods/tournament/mod.js",
+        "boot.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": [
-        "core/*",
-        "mods/kill-tracker/*",
-        "mods/tournament/*",
-        "fonts/*",
-        "inject.js"
-      ],
+      "resources": ["core/run-injectors.js", "fonts/*"],
       "matches": ["https://bonk.io/*"]
     }
   ]

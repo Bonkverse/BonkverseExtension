@@ -8,6 +8,10 @@
  * window globals, then wrap them with Proxy constructors so we can
  * intercept instantiation and patch prototype methods.
  *
+ * Which hooks are required: an entry with required: true must be found, or
+ * the injector goes into safe mode and leaves bonk's source untouched.
+ * Missing optional hooks only turn off the features that use them.
+ *
  * Classes we hook:
  *   PhysicsClass       — step function, disc deaths, scores, round counters
  *   NewBonkLobby       — player list, game settings, round/match end signals
@@ -24,6 +28,7 @@
   //   regex         → match[1] is the obfuscated identifier in the source
   //   isConstructor → true = wrap with Proxy construct trap
   //                   false = wrap with a plain function forwarder
+  //   required      → true = safe mode if this one isn't found (RFC-0007 5.2)
   //
   // These are adapted from GMM's injector.js (MIT © SneezingCactus) and
   // extended with Bonkverse-specific needs.
@@ -34,6 +39,7 @@
       name: 'PhysicsClass',
       regex: '[\\{\\};\\n]([A-Za-z$_])\\[.{0,100}\\]={discs:',
       isConstructor: true,
+      required: true,
     },
     // NewBonkLobby — lobby state, player list, round/win-limit settings.
     {
@@ -121,6 +127,39 @@
     const icon  = BV_ICONS[category]  || '▸';
     console.groupCollapsed(`%c[BV] ${icon} ${label}`, style);
     try { fn(); } finally { console.groupEnd(); }
+  }
+
+  // ─── Shared injector list ────────────────────────────────────────────────
+  // window.bonkCodeInjectors is the list every bonk.io mod pushes its source
+  // patchers onto. Some userscripts create it with `= []`; if one of them runs
+  // after us and replaces the array, our patcher would be lost. Make the
+  // property keep our entries when it's reassigned.
+  function ensureInjectorArray() {
+    const desc = Object.getOwnPropertyDescriptor(window, 'bonkCodeInjectors');
+    if (desc && desc.get && desc.get.__bonkverse) return window.bonkCodeInjectors;
+
+    let list = Array.isArray(window.bonkCodeInjectors) ? window.bonkCodeInjectors : [];
+    const get = function () {
+      return list;
+    };
+    get.__bonkverse = true;
+    try {
+      Object.defineProperty(window, 'bonkCodeInjectors', {
+        configurable: true,
+        enumerable: true,
+        get,
+        set(value) {
+          if (!Array.isArray(value)) return;
+          for (const fn of list) if (!value.includes(fn)) value.push(fn);
+          list = value;
+        },
+      });
+    } catch (_) {
+      // Someone made it non-configurable; fall back to a plain array.
+      if (!Array.isArray(window.bonkCodeInjectors)) window.bonkCodeInjectors = list;
+      return window.bonkCodeInjectors;
+    }
+    return list;
   }
 
   window.bonkverse.registerGameHooks = function registerGameHooks() {
@@ -349,12 +388,14 @@
     window.top.bonkKillTracker = tracker;
 
     // ── Register the code injector ────────────────────────────────────────
-    window.bonkCodeInjectors = window.bonkCodeInjectors || [];
-    window.bonkCodeInjectors.push(function (src) {
+    // core/run-injectors.js (or another mod's injector) passes alpha2s.js
+    // through every function in window.bonkCodeInjectors before running it.
+    ensureInjectorArray().push(function bonkverseInjector(src) {
       try {
         return _injectBonkSource(src);
       } catch (err) {
         console.error('[Bonkverse] Source injection failed — game will run without hooks.', err);
+        _reportStatus({ status: 'safe', found: [], missing: [], reason: 'error: ' + (err && err.message) });
         return src;
       }
     });
@@ -362,27 +403,36 @@
     console.log('[Bonkverse] Game hook injector registered.');
 
     // ── The actual source patcher ─────────────────────────────────────────
+    // Safe mode (RFC-0007 5.2): if a REQUIRED hook can't be found, or the
+    // patched source doesn't parse, return bonk's source untouched. The game
+    // then runs normally and only Bonkverse's tracking is off.
     function _injectBonkSource(src) {
       if (src.includes('__BONKVERSE_HOOKED__')) {
         console.log('[Bonkverse] Already patched, skipping.');
         return src;
       }
 
-      let newSrc = src;
-      let hookCode = '/*__BONKVERSE_HOOKED__*/\n';
-
-      // 1. Find each class and build the global exposure + Proxy wrapper.
       const found = [];
+      const missing = [];
       for (const entry of FUNC_HOOKS) {
         const match = src.match(entry.regex);
-        if (!match) {
-          console.warn(`[Bonkverse] Hook regex failed for "${entry.name}" — some features may not work.`, entry.regex);
-          continue;
-        }
+        if (match) found.push({ ...entry, obfName: match[1] });
+        else missing.push(entry.name);
+      }
 
-        const obfName = match[1];
-        found.push({ ...entry, obfName });
+      const missingRequired = FUNC_HOOKS.filter((e) => e.required && missing.includes(e.name)).map((e) => e.name);
+      if (missingRequired.length) {
+        return _safeMode(src, found, missing, 'required hook not found: ' + missingRequired.join(', '));
+      }
+      if (!new RegExp(INJECT_REGEX).test(src)) {
+        return _safeMode(src, found, missing, 'injection point not found');
+      }
 
+      let hookCode = '/*__BONKVERSE_HOOKED__*/\n';
+
+      // 1. Expose each class and wrap it so our patches see every instance.
+      for (const entry of found) {
+        const obfName = entry.obfName;
         if (entry.isConstructor) {
           hookCode += `
 window.${entry.name} = ${obfName};
@@ -400,8 +450,6 @@ ${obfName} = function() { return window.${entry.name}(...arguments); };\n`;
         }
       }
 
-      console.log('[Bonkverse] Hooks resolved:', found.map((f) => `${f.name}=${f.obfName}`));
-
       // 2. Add the post-hook bootstrap call.
       hookCode += `
 if (window.__bonkversePostHook) {
@@ -411,21 +459,47 @@ if (window.__bonkversePostHook) {
 }\n`;
 
       // 3. Inject hook code into the source.
-      newSrc = newSrc.replace(
-        new RegExp(INJECT_REGEX),
-        hookCode + '\n$1$3',
-      );
+      let newSrc = src.replace(new RegExp(INJECT_REGEX), hookCode + '\n$1$3');
 
-      // 4. Apply source-level replacements.
+      // 4. Apply source-level replacements (all optional).
       for (const rep of SOURCE_REPLACEMENTS) {
         if (!src.match(rep.regex)) {
+          missing.push(rep.description);
           console.warn(`[Bonkverse] Source replacement regex failed: ${rep.description}`);
           continue;
         }
         newSrc = newSrc.replace(new RegExp(rep.regex), ' /*BV:' + rep.description + '*/ ' + rep.to);
       }
 
+      // 5. Make sure the result still parses. new Function only compiles it;
+      //    nothing runs. If the page forbids eval, skip the check.
+      try {
+        new Function(newSrc);
+      } catch (err) {
+        if (err instanceof SyntaxError) {
+          return _safeMode(src, found, missing, 'patched source does not parse: ' + err.message);
+        }
+      }
+
+      _reportStatus({
+        status: missing.length ? 'partial' : 'ok',
+        found: found.map((f) => f.name),
+        missing,
+        reason: missing.length ? 'optional hooks missing: ' + missing.join(', ') : '',
+      });
+      console.log('[Bonkverse] Hooks resolved:', found.map((f) => `${f.name}=${f.obfName}`));
       return newSrc;
+    }
+
+    function _safeMode(src, found, missing, reason) {
+      console.warn(`[Bonkverse] Safe mode — ${reason}. bonk.io runs unmodified; tracking is off until the extension is updated.`);
+      _reportStatus({ status: 'safe', found: found.map((f) => f.name), missing, reason });
+      return src;
+    }
+
+    function _reportStatus(status) {
+      bonkverse.hooks = status;
+      bonkverse.emit('hooksStatus', status);
     }
 
     // ── Post-hook: runs after the game classes are exposed as globals ─────
@@ -805,8 +879,8 @@ if (window.__bonkversePostHook) {
         window.__bvLobby = lobby;
 
         // Patch updateGameSettings to detect score/settings changes.
-        // IMPORTANT: this runs in the main page context, not the gameframe.
-        // tracker lives on window.top.bonkKillTracker (set by the gameframe).
+        // Like everything in alpha2s.js, the lobby runs in the game frame;
+        // the tracker is also published on window.top.bonkKillTracker.
         // When updateGameSettings fires mid-round, it signals that bonk.io has
         // ended the match — the physics sim stops without rl ever dropping to 0
         // through our step hook. We use this as our match-end trigger.
@@ -816,7 +890,7 @@ if (window.__bonkversePostHook) {
             const result = _updateOLD(...uArgs);
             try {
               bonkverse.emit('lobbySettingsUpdate', {});
-              bvLog('SETTINGS', 'Game settings updated (main page context)');
+              bvLog('SETTINGS', 'Game settings updated');
 
               // Reach into the gameframe tracker via window.top
               const kt = window.top.bonkKillTracker;

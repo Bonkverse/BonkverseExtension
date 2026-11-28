@@ -24,7 +24,7 @@ const ROOT = __dirname;
 const DEV_ONLY_DIRS = ["mods/tournament"];
 
 // Files and folders copied into every build.
-const FILES = ["background.js", "content.js", "inject.js", "popup.html", "popup.js", "popup.css", "NOTICE"];
+const FILES = ["background.js", "boot.js", "rules.json", "popup.html", "popup.js", "popup.css", "NOTICE"];
 const DIRS = ["icons", "core", "mods", "fonts"];
 
 function readSourceManifest() {
@@ -44,17 +44,20 @@ function buildManifest(source, target, opts = {}) {
   m.name = dev ? m.name : m.name.replace(/\s*\(dev\)\s*$/, "");
 
   if (!dev) {
+    const isDevOnly = (p) => DEV_ONLY_DIRS.some((d) => p === d || p.startsWith(d + "/"));
     for (const war of m.web_accessible_resources || []) {
-      war.resources = war.resources.filter(
-        (r) => !DEV_ONLY_DIRS.some((d) => r === d || r.startsWith(d + "/")),
-      );
+      war.resources = war.resources.filter((r) => !isDevOnly(r));
+    }
+    for (const cs of m.content_scripts || []) {
+      if (cs.js) cs.js = cs.js.filter((f) => !isDevOnly(f));
     }
   }
 
   if (target === "firefox") {
     m.background = { scripts: [m.background.service_worker] };
     m.browser_specific_settings = {
-      gecko: { id: "bonkverse@bonkverse.io", strict_min_version: "109.0" },
+      // 128: first Firefox with MAIN-world content scripts (RFC-0007 5.1).
+      gecko: { id: "bonkverse@bonkverse.io", strict_min_version: "128.0" },
     };
   } else if (target !== "chrome") {
     throw new Error(`Unknown target: ${target}`);

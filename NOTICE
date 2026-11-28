@@ -5,6 +5,8 @@ Third-party notices for the Bonkverse extension
 
 core/game-hooks.js adapts the class-finding regexes and the Proxy hook
 pattern from Game Mode Maker's injector (src/inject/injector.js).
+core/run-injectors.js and rules.json follow its src/inject/runInjectors.js and
+rules.json (redirect alpha2s.js, run every window.bonkCodeInjectors entry).
 
 MIT License
 
