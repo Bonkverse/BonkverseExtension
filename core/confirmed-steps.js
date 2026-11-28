@@ -25,6 +25,10 @@
  * object has which index, so re-simulated states replace earlier ones. Calls
  * on states we never saw (bonk's own replay player, map previews, the
  * tutorial) are ignored.
+ *
+ * onHead gets each NEW newest step as soon as it's computed (no wait), for
+ * things that should feel instant, like the Kill Tracker. Re-simulated steps
+ * aren't sent there again; the confirmed stream is what corrects them.
  */
 (function (root, factory) {
   const api = factory();
@@ -38,6 +42,7 @@
     const onStep = opts.onStep || (() => {});
     const onLate = opts.onLate || (() => {});
     const onGap = opts.onGap || (() => {});
+    const onHead = opts.onHead || null;
 
     let indexOf = new WeakMap(); // state object → step index
     let pending = new Map();     // step index → { state, inputs, admin, settings, extra }
@@ -55,7 +60,9 @@
       confirmed = index - 1;
       if (state && typeof state === 'object') {
         indexOf.set(state, index);
-        pending.set(index, { state, inputs: null, admin: null, settings: meta.settings || null, extra: null, seed: true });
+        const entry = { state, inputs: null, admin: null, settings: meta.settings || null, extra: null, seed: true };
+        pending.set(index, entry);
+        if (onHead) callHead(index, entry);
       }
     }
 
@@ -70,9 +77,21 @@
         onLate({ step: index, confirmed });
         return;
       }
-      pending.set(index, { state: out, inputs, admin, settings, extra: extra || null });
-      if (index > head) head = index;
+      const entry = { state: out, inputs, admin, settings, extra: extra || null };
+      pending.set(index, entry);
+      if (index > head) {
+        head = index;
+        if (onHead) callHead(index, entry);
+      }
       drain(head - lag);
+    }
+
+    function callHead(index, entry) {
+      try {
+        onHead({ step: index, ...entry, session });
+      } catch (err) {
+        console.error('[Bonkverse] head step listener failed', err);
+      }
     }
 
     function drain(upTo) {

@@ -177,16 +177,29 @@
     // confirmedStep carries live game state; it stays inside the game frame.
     bonkverse._unclonable?.add('confirmedStep');
 
-    const gameDetector = detector.createGameDetector();
+    const gameDetector = detector.createGameDetector();   // confirmed pass
+    const liveDetector = detector.createGameDetector();   // live pass (Kill Tracker)
     const confirmed = stepsApi.createConfirmedSteps({
+      onHead: (c) => tracker.onHeadStep(c),
       onStep: (c) => tracker.onConfirmedStep(c),
       onLate: (info) => tracker.noteLateCorrection(info),
     });
     bonkverse.confirmed = confirmed;
     // ── Kill / event tracker ──────────────────────────────────────────────
     // Same public shape the Kill Tracker UI already reads (kills, deaths,
-    // getRows, session.games[].rounds[].kills), now fed only by confirmed
-    // steps through core/game-detector.js (RFC-0007 5.3). Adds assists.
+    // getRows, session.games[].rounds[].kills), plus assists.
+    //
+    // Two passes over the game (RFC-0007 5.3):
+    //   live       the newest step as soon as bonk computes it. The Kill
+    //              Tracker updates from this, so kills show up instantly.
+    //   confirmed  each step once no late input can change it (3 s behind).
+    //              This is the truth. A live kill that the confirmed pass
+    //              agrees with is marked confirmed; one it disagrees with
+    //              (a rollback changed it) is taken back and replaced.
+    // Bus events: killLive / deathLive and killFeedEvent fire on the live
+    // pass; kill / death fire only once confirmed (stats and uploads use
+    // these); killCorrected fires when a live kill was taken back. Round and
+    // match events fire the first time either pass sees them.
     const tracker = {
       kills: {},
       deaths: {},
@@ -197,6 +210,7 @@
       matchOver: false,
       joinedMidGame: false,
       lateCorrections: 0,
+      liveCorrections: 0,
       events: [],
       pendingFeedEvents: [],
 
@@ -208,6 +222,7 @@
       _liveGameSettings: null,
       _isTeamMode: null,
       _lastKnownWl: null,
+      _live: new Map(),     // "step:victim" → live death waiting for confirmation
 
       getName(id) {
         if (id == null) return '?';
@@ -256,6 +271,7 @@
             deaths: this.deaths[id] || 0,
             assists: this.assists[id] || 0,
           }))
+          .filter((r) => r.kills || r.deaths || r.assists)
           .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.assists - a.assists || a.player.localeCompare(b.player));
       },
 
@@ -269,6 +285,7 @@
         this.matchOver = false;
         this.joinedMidGame = false;
         this.lateCorrections = 0;
+        this.liveCorrections = 0;
         this.events = [];
         this.pendingFeedEvents = [];
         this._currentRound = null;
@@ -276,6 +293,7 @@
         this._liveGameSettings = null;
         this._isTeamMode = null;
         this._lastKnownWl = null;
+        this._live = new Map();
         bonkverse.emit('killTrackerReset', {});
       },
 
@@ -285,11 +303,7 @@
         this.reset();
         this._players = players || null;
         this.joinedMidGame = !!joinedMidGame;
-        if (settings) {
-          this._liveGameSettings = settings;
-          this._isTeamMode = !!settings.tea;
-          this._lastKnownWl = settings.wl ?? null;
-        }
+        if (settings) this._noteSettings(settings);
         const ge = {
           gameNumber: this.session.games.length + 1,
           winnerId: null, winnerName: null,
@@ -301,29 +315,110 @@
         this._currentGame = ge;
       },
 
-      // Called for every confirmed step (core/confirmed-steps.js).
-      onConfirmedStep(c) {
-        const state = c.state;
-        if (c.settings && typeof c.settings === 'object') {
-          this._liveGameSettings = c.settings;
-          this._isTeamMode = !!c.settings.tea;
-          if (c.settings.wl != null) this._lastKnownWl = c.settings.wl;
-        }
-        if (state?.scores) this.scores = state.scores.slice();
-        if (state?.players) this._lastKnownPlayers = state.players;
-
-        bonkverse.emit('confirmedStep', { step: c.step, inputs: c.inputs, state, settings: c.settings });
-        for (const ev of gameDetector.step(c)) this.applyEvent(ev);
+      _noteSettings(settings) {
+        if (!settings || typeof settings !== 'object') return;
+        this._liveGameSettings = settings;
+        this._isTeamMode = !!settings.tea;
+        if (settings.wl != null) this._lastKnownWl = settings.wl;
       },
 
-      applyEvent(ev) {
-        switch (ev.type) {
-          case 'roundStart': return this._roundStart(ev);
-          case 'kill':
-          case 'death': return this.recordDeath(ev);
-          case 'roundEnd': return this._roundEnd(ev);
-          case 'matchEnd': return this._matchEnd(ev);
+      // ── Live pass: the newest step, no wait ────────────────────────────
+      onHeadStep(c) {
+        this._noteSettings(c.settings);
+        if (c.state?.scores) this.scores = c.state.scores.slice();
+        if (c.state?.players) this._lastKnownPlayers = c.state.players;
+        for (const ev of liveDetector.step(c)) {
+          if (ev.type === 'kill' || ev.type === 'death') this._applyLiveDeath(ev);
+          else this._applyRoundEvent(ev);
         }
+      },
+
+      // ── Confirmed pass: the truth ──────────────────────────────────────
+      onConfirmedStep(c) {
+        this._noteSettings(c.settings);
+        bonkverse.emit('confirmedStep', { step: c.step, inputs: c.inputs, state: c.state, settings: c.settings });
+        for (const ev of gameDetector.step(c)) {
+          if (ev.type === 'kill' || ev.type === 'death') this._applyConfirmedDeath(ev);
+          else this._applyRoundEvent(ev);
+        }
+        // Live deaths at or before this step that the confirmed pass didn't
+        // see didn't really happen (a rollback undid them): take them back.
+        for (const [key, live] of this._live) {
+          if (live.ev.step <= c.step) {
+            this._live.delete(key);
+            this._retract(live);
+            this.liveCorrections++;
+            bonkverse.emit('killCorrected', { removed: this._publicEvent(live.ev), added: null });
+          }
+        }
+      },
+
+      // The confirmed pass catches up when the game ends (left, or session
+      // destroyed); anything still unconfirmed after that is dropped.
+      onSessionEnd() {
+        for (const live of this._live.values()) this._retract(live);
+        this._live.clear();
+      },
+
+      _applyLiveDeath(ev) {
+        const key = ev.step + ':' + ev.victim;
+        if (this._live.has(key)) return;
+        const record = this._count(ev, true);
+        this._live.set(key, { ev, record });
+        bonkverse.emit(ev.type === 'kill' ? 'killLive' : 'deathLive', this._publicEvent(ev));
+      },
+
+      _applyConfirmedDeath(ev) {
+        const key = ev.step + ':' + ev.victim;
+        const live = this._live.get(key);
+        if (live) {
+          this._live.delete(key);
+          if (sameDeath(live.ev, ev)) {
+            live.record.confirmed = true;
+          } else {
+            this._retract(live);
+            this._count(ev, true).confirmed = true;
+            this.liveCorrections++;
+            bonkverse.emit('killCorrected', { removed: this._publicEvent(live.ev), added: this._publicEvent(ev) });
+          }
+        } else {
+          // The live pass missed it (rare: only after a rollback).
+          this._count(ev, true).confirmed = true;
+        }
+        const pub = this._publicEvent(ev);
+        this.events.push(pub);
+        bonkverse.emit(ev.type, pub);
+      },
+
+      _applyRoundEvent(ev) {
+        switch (ev.type) {
+          case 'roundStart': {
+            if (this._currentRound && this._currentRound.rc === ev.round) return;
+            return this._roundStart(ev);
+          }
+          case 'roundEnd': {
+            const r = this._roundByRc(ev.round);
+            if (r && r.endStep != null) {
+              if (r.winnerId !== ev.winner) this._setRoundWinner(r, ev);
+              return;
+            }
+            return this._roundEnd(ev);
+          }
+          case 'matchEnd': {
+            const g = this._currentGame;
+            if (this.matchOver && g) {
+              if (g.winnerId !== ev.winner) this._matchEnd(ev, true);
+              return;
+            }
+            return this._matchEnd(ev, false);
+          }
+        }
+      },
+
+      _roundByRc(rc) {
+        const rounds = this._currentGame?.rounds || [];
+        for (let i = rounds.length - 1; i >= 0; i--) if (rounds[i].rc === rc) return rounds[i];
+        return this._currentRound && this._currentRound.rc === rc ? this._currentRound : null;
       },
 
       _roundStart(ev) {
@@ -340,21 +435,23 @@
         bvLog('ROUND', `ROUND ${this.roundNumber} START (step ${ev.step}, mode ${ev.mode?.mode}${ev.mode?.builtIn ? '' : ', not counted: ' + ev.mode?.reason})`);
       },
 
-      _roundEnd(ev) {
-        const r = this._currentRound;
-        const winnerName = ev.winner != null ? this.getScoreName(ev.winner) : null;
-        if (r) {
-          r.winnerId = ev.winner;
-          r.winnerName = winnerName;
-          r.endStep = ev.step;
-          r.isTeamMode = ev.teams;
-          if (ev.teams && ev.winner != null) r.winnerTeamPlayers = this.getTeamPlayers(ev.winner);
-        }
-        bonkverse.emit('roundEnd', { round: this.roundNumber, step: ev.step, winnerId: ev.winner, winnerName, scores: ev.scores });
-        bvLog('ROUND', `ROUND ${this.roundNumber} END — ${winnerName ?? 'draw'}`);
+      _setRoundWinner(r, ev) {
+        r.winnerId = ev.winner;
+        r.winnerName = ev.winner != null ? this.getScoreName(ev.winner) : null;
+        r.endStep = ev.step;
+        r.isTeamMode = ev.teams;
+        r.winnerTeamPlayers = ev.teams && ev.winner != null ? this.getTeamPlayers(ev.winner) : undefined;
       },
 
-      _matchEnd(ev) {
+      _roundEnd(ev) {
+        const r = this._roundByRc(ev.round);
+        if (r) this._setRoundWinner(r, ev);
+        const winnerName = ev.winner != null ? this.getScoreName(ev.winner) : null;
+        bonkverse.emit('roundEnd', { round: r?.roundNumber ?? this.roundNumber, step: ev.step, winnerId: ev.winner, winnerName, scores: ev.scores });
+        bvLog('ROUND', `ROUND ${r?.roundNumber ?? this.roundNumber} END — ${winnerName ?? 'draw'}`);
+      },
+
+      _matchEnd(ev, correction) {
         this.matchOver = true;
         const winnerName = this.getScoreName(ev.winner);
         const g = this._currentGame;
@@ -362,12 +459,13 @@
           g.winnerId = ev.winner;
           g.winnerName = winnerName;
           g.isTeamMode = ev.teams;
-          if (ev.teams) g.winnerTeamPlayers = this.getTeamPlayers(ev.winner);
+          g.winnerTeamPlayers = ev.teams ? this.getTeamPlayers(ev.winner) : undefined;
           g.abandoned = false;
           const snap = {};
           (ev.scores || []).forEach((v, i) => { if (v != null) snap[i] = v; });
           g.finalScores = snap;
         }
+        if (correction) return;
         bonkverse.emit('matchEnd', { winnerId: ev.winner, winnerName, scores: ev.scores, gameNumber: g?.gameNumber ?? 0 });
         bvLog('MATCH', `MATCH END — ${winnerName}`);
       },
@@ -379,43 +477,88 @@
         bvLog('DEBUG', `Late input re-simulated confirmed step ${info.step}; this round's stream may differ from other players'.`);
       },
 
-      recordDeath(ev) {
-        const { victim, killer, assisters = [], cause, deathType, via, step } = ev;
-        const victimName = this.getName(victim);
-        const killerName = killer != null ? this.getName(killer) : null;
-        const assisterNames = assisters.map((a) => this.getName(a));
+      _publicEvent(ev) {
+        return {
+          step: ev.step, round: ev.round,
+          victim: ev.victim, victimName: this.getName(ev.victim),
+          killer: ev.killer, killerName: ev.killer != null ? this.getName(ev.killer) : null,
+          assisters: ev.assisters || [], assisterNames: (ev.assisters || []).map((a) => this.getName(a)),
+          via: ev.via, deathType: ev.deathType, cause: ev.cause,
+        };
+      },
 
-        this.deaths[victim] = (this.deaths[victim] || 0) + 1;
+      // Add a death to the counts, its round and the live feed.
+      _count(ev, withFeed) {
+        const pub = this._publicEvent(ev);
+        const { victim, killer, assisters } = pub;
+        bump(this.deaths, victim, 1);
         if (killer != null) {
-          this.kills[killer] = (this.kills[killer] || 0) + 1;
-          for (const a of assisters) this.assists[a] = (this.assists[a] || 0) + 1;
+          bump(this.kills, killer, 1);
+          for (const a of assisters) bump(this.assists, a, 1);
           if (this.isTeamMode()) {
-            const killerTeam = (this._lastKnownPlayers || this._players)?.[killer]?.team;
-            if (killerTeam != null) this.teamKills[killerTeam] = (this.teamKills[killerTeam] || 0) + 1;
+            const team = (this._lastKnownPlayers || this._players)?.[killer]?.team;
+            if (team != null) bump(this.teamKills, team, 1);
           }
         }
-
-        const eventData = { step, victim, victimName, killer, killerName, assisters, assisterNames, via, deathType, cause };
-        this.events.push(eventData);
-        if (this._currentRound) {
-          this._currentRound.kills.push({ step, killer, killerName, victim, victimName, assisters, assisterNames, via, cause });
+        const record = {
+          step: pub.step, killer, killerName: pub.killerName, victim, victimName: pub.victimName,
+          assisters, assisterNames: pub.assisterNames, via: pub.via, cause: pub.cause, confirmed: false,
+        };
+        const round = this._roundByRc(ev.round) || this._currentRound;
+        if (round) {
+          round.kills.push(record);
+          round.kills.sort((a, b) => a.step - b.step);
+          record._round = round;
         }
+        if (withFeed) this._feed(pub);
+        return record;
+      },
 
-        const assistText = assisterNames.length ? ` (assist ${assisterNames.join(', ')})` : '';
+      // Undo a death added by _count (a rollback changed it).
+      _retract(live) {
+        const { victim, killer, assisters = [] } = live.ev;
+        bump(this.deaths, victim, -1);
+        if (killer != null) {
+          bump(this.kills, killer, -1);
+          for (const a of assisters) bump(this.assists, a, -1);
+          if (this.isTeamMode()) {
+            const team = (this._lastKnownPlayers || this._players)?.[killer]?.team;
+            if (team != null) bump(this.teamKills, team, -1);
+          }
+        }
+        const r = live.record._round;
+        if (r) {
+          const i = r.kills.indexOf(live.record);
+          if (i >= 0) r.kills.splice(i, 1);
+        }
+        bvLog('DEBUG', `Rollback took back: ${live.record.killerName ?? '—'} → ${live.record.victimName} (step ${live.ev.step})`);
+      },
+
+      _feed(pub) {
+        const assistText = pub.assisterNames.length ? ` (assist ${pub.assisterNames.join(', ')})` : '';
         let icon, msg, color;
-        if (killerName != null) {
-          icon = '⚔️'; msg = `${killerName} killed ${victimName}${assistText}`; color = '#ff6b6b';
-          bvLog('KILL', `${msg} — ${cause}, ${via}  [slot ${killer} → ${victim}]`);
-          bonkverse.emit('kill', eventData);
+        if (pub.killerName != null) {
+          icon = '⚔️'; msg = `${pub.killerName} killed ${pub.victimName}${assistText}`; color = '#ff6b6b';
+          bvLog('KILL', `${msg} — ${pub.cause}, ${pub.via}  [slot ${pub.killer} → ${pub.victim}]`);
         } else {
-          icon = '💀'; msg = `${victimName} died`; color = '#868e96';
-          bvLog('KILL', `${victimName} died (${cause})  [slot ${victim}]`);
-          bonkverse.emit('death', eventData);
+          icon = '💀'; msg = `${pub.victimName} died`; color = '#868e96';
+          bvLog('KILL', `${pub.victimName} died (${pub.cause})  [slot ${pub.victim}]`);
         }
         this.pendingFeedEvents.push({ icon, msg, color });
-        bonkverse.emit('killFeedEvent', { icon, msg, color, raw: eventData });
+        bonkverse.emit('killFeedEvent', { icon, msg, color, raw: pub });
       },
     };
+
+    function bump(map, id, n) {
+      const v = (map[id] || 0) + n;
+      if (v > 0) map[id] = v;
+      else delete map[id];
+    }
+
+    function sameDeath(a, b) {
+      return a.killer === b.killer && a.cause === b.cause &&
+        (a.assisters || []).join(',') === (b.assisters || []).join(',');
+    }
 
     window.top.bonkKillTracker = tracker;
 
@@ -729,6 +872,7 @@ if (window.__bonkversePostHook) {
             if (!tutorial) {
               try {
                 confirmed.end();
+                tracker.onSessionEnd();
                 bonkverse.emit('gameSessionEnd', { gameNumber: tracker._currentGame?.gameNumber ?? 0 });
               } catch (err) {
                 console.error('[Bonkverse] destroy hook failed', err);
@@ -747,7 +891,9 @@ if (window.__bonkversePostHook) {
 
     function _startSession({ state, step, localId, settings, players, joinedMidGame }) {
       confirmed.end();
+      tracker.onSessionEnd();
       gameDetector.reset();
+      liveDetector.reset();
       tracker.startNewGame({ players, settings, joinedMidGame });
       tracker.localId = localId ?? null;
       confirmed.seed(state, step, { settings });
@@ -756,3 +902,4 @@ if (window.__bonkversePostHook) {
     }
   };
 })();
+

@@ -102,3 +102,52 @@ test("confirmedStep stays inside the game frame", () => {
   g.run(0, 200);
   assert.ok(!g.win.top.messages.some((m) => m.data.event === "confirmedStep"));
 });
+
+// ── Live pass: the Kill Tracker updates on the newest step ───────────────
+
+const rows = (win) => JSON.parse(JSON.stringify(win.top.bonkKillTracker.getRows().map((r) => [r.player, r.kills, r.deaths, r.assists])));
+
+test("a kill shows in the Kill Tracker right away and counts as confirmed later", () => {
+  const g = playedGame();
+  const live = [];
+  g.win.bonkverse.on("killLive", (k) => live.push(k));
+  g.win.__script = { 50: { bumps: [[0, 1]], deaths: [1] } };
+  g.run(0, 51); // the kill step is the newest step: no wait
+  assert.equal(live.length, 1);
+  assert.deepEqual(rows(g.win), [["Ana", 1, 0, 0], ["Ben", 0, 1, 0]]);
+  assert.equal(g.win.top.bonkKillTracker.pendingFeedEvents.length, 1, "feed line queued");
+  assert.equal(g.kills.length, 0, "not confirmed yet");
+  g.run(51, 200);
+  assert.equal(g.kills.length, 1, "confirmed once");
+  assert.deepEqual(rows(g.win), [["Ana", 1, 0, 0], ["Ben", 0, 1, 0]], "no double count");
+  assert.equal(g.win.top.bonkKillTracker.session.games[0].rounds[0].kills[0].confirmed, true);
+});
+
+test("a rollback that changes the killer corrects the Kill Tracker", () => {
+  const g = playedGame();
+  const corrected = [];
+  g.win.bonkverse.on("killCorrected", (c) => corrected.push(c));
+  g.win.__script = { 50: { bumps: [[0, 1]], deaths: [1] } };
+  g.run(0, 60);
+  assert.deepEqual(rows(g.win), [["Ana", 1, 0, 0], ["Ben", 0, 1, 0]]);
+  // A late input: it was really Cy who bumped Ben. bonk re-simulates 40..60.
+  g.win.__script = { 50: { bumps: [[2, 1]], deaths: [1] } };
+  g.run(40, 200);
+  assert.deepEqual(rows(g.win), [["Cy", 1, 0, 0], ["Ben", 0, 1, 0]]);
+  assert.equal(corrected.length, 1);
+  assert.equal(corrected[0].removed.killerName, "Ana");
+  assert.equal(corrected[0].added.killerName, "Cy");
+  assert.equal(g.kills.length, 1);
+  assert.equal(g.kills[0].killerName, "Cy");
+});
+
+test("a rollback that undoes a kill takes it back", () => {
+  const g = playedGame();
+  g.win.__script = { 50: { bumps: [[0, 1]], deaths: [1] } };
+  g.run(0, 60);
+  g.win.__script = {}; // Ben actually survived
+  g.run(40, 200);
+  assert.deepEqual(rows(g.win), []);
+  assert.equal(g.win.top.bonkKillTracker.session.games[0].rounds[0].kills.length, 0);
+  assert.equal(g.kills.length, 0);
+});
