@@ -129,6 +129,10 @@
 
   function showFeedEntry(entry) {
     const raw = entry.raw;
+    if (entry.kind === 'clash') {
+      addFeedRow('clash', '🏹', entry.msg);
+      return;
+    }
     if (entry.kind === 'block' && raw) {
       const forWhom = raw.target !== raw.blocker ? ` for ${raw.targetName}` : '';
       addFeedRow('block', '🛡️', `${raw.blockerName} blocked ${raw.shooterName}${forWhom}`);
@@ -729,6 +733,7 @@
 .kt-feed-row--assist { border-left-color: var(--bv-gold); color: var(--bv-gold); margin-top: -2px; }
 .kt-feed-row--assist .kt-feed-text { white-space: normal; }
 .kt-feed-row--block { border-left-color: var(--bv-text); }
+.kt-feed-row--clash { border-left-color: var(--bv-muted); color: var(--bv-muted); }
 .kt-feed-row.kt-feed-out { opacity: 0; transform: translateX(12px); }
 @keyframes ktFeedIn {
   from { opacity: 0; transform: translateX(12px); }

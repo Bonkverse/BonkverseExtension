@@ -296,3 +296,22 @@ test("a clash before the killing arrow was fired (reused index) doesn't count", 
   g.step({ arrowHits: [{ shooter: 1, victim: 2, arrow: 1 }], deaths: [{ i: 2 }] });
   assert.deepEqual(g.events.find((e) => e.type === "kill").assisters, []);
 });
+
+test("every arrow clash is reported, with where each arrow was heading", () => {
+  const g = arrowGame();
+  const mine = { x: 1, y: -3, xv: 30, yv: -1.6, fte: 140, did: 0, team: 1 }; // player 0 shooting at player 1
+  g.step({ projectiles: [mine, towardZero(1)] });
+  g.step({ arrowClashes: [{ a: 0, b: 1, ia: 0, ib: 1 }] });
+  const c = g.events.find((e) => e.type === "clash");
+  assert.deepEqual([c.a, c.b, c.aHeading, c.bHeading], [0, 1, 1, 0]);
+  assert.deepEqual(c.found, { a: true, b: true });
+});
+
+test("a block is found far from the target (arrow seconds away, not just 1 s)", () => {
+  const g = arrowGame();
+  // Player 1 at x=60 fires at player 0 (x=0): about 2 s away at 30 m/s.
+  const far = { x: 58, y: -3, xv: -30, yv: -18.5, fte: 145, did: 1, team: 1 };
+  g.step({ projectiles: [null, far], discs: { 0: g.disc(0, 0), 1: g.disc(1, 60) } });
+  g.step({ arrowClashes: [{ a: 0, b: 1, ia: 0, ib: 1 }], discs: { 0: g.disc(0, 0), 1: g.disc(1, 60) } });
+  assert.equal(g.events.filter((e) => e.type === "block").length, 1);
+});

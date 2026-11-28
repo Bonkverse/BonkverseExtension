@@ -49,7 +49,7 @@
  * Blocks (owner, 2026-11-28): your arrow hits an enemy arrow that was heading
  * for you or a teammate. "Heading for" is a short ballistic look-ahead from
  * the blocked arrow's position and velocity just before the clash (gravity
- * 20, the same as bonk's world, up to 1 s or the arrow's remaining life),
+ * 20, the same as bonk's world, for the arrow's remaining life, max 5 s),
  * against discs moving on their current velocity. It ignores
  * later collisions, so it's approximate; the same code runs everywhere, so
  * every client and the server get the same answer.
@@ -65,7 +65,7 @@
   const ARROW_LIFE = 150;    // an arrow's lifetime in steps (fte: 150)
   const ROUND_END_FTE = 90;  // Physics.fte
   const GRAVITY = 20;        // bonk's world gravity, m/s² down
-  const LOOKAHEAD = 30;      // steps a blocked arrow is projected forward (1 s)
+  const LOOKAHEAD = 150;     // steps a blocked arrow is projected forward: up to its whole remaining life
   const ARROW_REACH = 0.35;  // m added to a disc's radius for "would hit"
 
   const DEATH_CAUSE = { 1: 'death zone', 3: 'cap zone', 4: 'out of bounds' };
@@ -225,6 +225,17 @@
         if (pairKey && seenPairs.has(pairKey)) continue; // one contact can be reported more than once
         if (pairKey) seenPairs.add(pairKey);
         clashes.push({ step: n, a: cl.a, b: cl.b, ia: cl.ia, ib: cl.ib });
+
+        // Every clash is reported (the Kill Tracker shows them in dev builds),
+        // with where each arrow was heading just before.
+        const arrowA = cl.ia != null ? prev?.projectiles?.[cl.ia] : null;
+        const arrowB = cl.ib != null ? prev?.projectiles?.[cl.ib] : null;
+        events.push({
+          type: 'clash', step: n, round: round.rc, a: cl.a, b: cl.b, ia: cl.ia, ib: cl.ib,
+          aHeading: arrowA ? predictTarget(arrowA, prev, settings) : null,
+          bHeading: arrowB ? predictTarget(arrowB, prev, settings) : null,
+          found: { a: !!arrowA, b: !!arrowB },
+        });
 
         // Blocks: each side's arrow may have stopped the other's.
         if (!prev || !prev.projectiles) continue;
