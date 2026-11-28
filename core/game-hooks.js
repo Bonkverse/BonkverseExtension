@@ -299,12 +299,18 @@
 
       // A new game session (go / goInProgress). Closes the previous game.
       startNewGame({ players, settings, joinedMidGame } = {}) {
-        if (this._currentGame && this._currentGame.winnerId === null) this._currentGame.abandoned = true;
+        if (this._currentGame && this._currentGame.winnerId == null) {
+          this._currentGame.abandoned = true;
+          this._currentGame.endedAt ??= Date.now();
+        }
         this.reset();
         this._players = players || null;
         this.joinedMidGame = !!joinedMidGame;
         if (settings) this._noteSettings(settings);
         const ge = {
+          id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+          startedAt: Date.now(),
+          endedAt: null,
           gameNumber: this.session.games.length + 1,
           winnerId: null, winnerName: null,
           finalScores: {}, abandoned: false, rounds: [],
@@ -359,7 +365,10 @@
         for (const live of this._live.values()) this._retract(live);
         this._live.clear();
         // Left before the match had a winner.
-        if (this._currentGame && this._currentGame.winnerId == null) this._currentGame.abandoned = true;
+        if (this._currentGame && this._currentGame.winnerId == null) {
+          this._currentGame.abandoned = true;
+          this._currentGame.endedAt ??= Date.now();
+        }
       },
 
       _applyLiveDeath(ev) {
@@ -463,6 +472,7 @@
           g.isTeamMode = ev.teams;
           g.winnerTeamPlayers = ev.teams ? this.getTeamPlayers(ev.winner) : undefined;
           g.abandoned = false;
+          g.endedAt = Date.now();
           const snap = {};
           (ev.scores || []).forEach((v, i) => { if (v != null) snap[i] = v; });
           g.finalScores = snap;
@@ -546,7 +556,7 @@
           icon = '💀'; msg = `${pub.victimName} died`; color = '#868e96';
           bvLog('KILL', `${pub.victimName} died (${pub.cause})  [slot ${pub.victim}]`);
         }
-        this.pendingFeedEvents.push({ icon, msg, color });
+        this.pendingFeedEvents.push({ icon, msg, color, raw: pub });
         bonkverse.emit('killFeedEvent', { icon, msg, color, raw: pub });
       },
     };

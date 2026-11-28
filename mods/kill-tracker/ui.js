@@ -1,4 +1,17 @@
+/**
+ * Bonkverse — Kill Tracker UI (main page)
+ *
+ * The panel (K to toggle) and the kill feed. It reads the tracker that lives
+ * in the game frame (window.bonkKillTracker there) and the saved history
+ * (mods/kill-tracker/history.js, kept in extension storage).
+ *
+ * Look: RFC-0002's Bonkverse theme. Colors come only from the --bv-*
+ * variables set on the panel and feed below (the values of the default
+ * Bonkverse theme), plus bonk's own team colors for team names.
+ */
 (function () {
+  const History = window.BonkverseKillTrackerHistory;
+
   // ── Helpers ───────────────────────────────────────────────────────────────
   function esc(s) {
     return String(s)
@@ -6,45 +19,31 @@
       .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
   }
 
-  // bonk.io team names (IDs 2-5); colours match the in-game team colours
+  // bonk.io's own team colors (IDs 2-5), kept as the game shows them.
   const TEAM_COLORS = { Red: '#ff5555', Blue: '#5599ff', Green: '#55cc77', Yellow: '#ffcc33' };
-  const TEAM_BG     = { Red: 'rgba(255,85,85,0.13)', Blue: 'rgba(85,153,255,0.13)', Green: 'rgba(85,204,119,0.13)', Yellow: 'rgba(255,204,51,0.13)' };
+  function teamColor(name) { return TEAM_COLORS[name] || null; }
 
-  function teamColor(name) { return TEAM_COLORS[name] || '#00e6d4'; }
-  function teamBg(name)    { return TEAM_BG[name]    || 'rgba(0,184,169,0.12)'; }
+  function plural(n, word) { return `${n} ${word}${n === 1 ? '' : 's'}`; }
 
-  function winnerLabel(obj, trophy = '🏆') {
-    if (!obj?.winnerName) return '';
-    const name = obj.winnerName;
-    const color = teamColor(name);
-    if (obj.isTeamMode && obj.winnerTeamPlayers?.length) {
-      const players = obj.winnerTeamPlayers.map(p => esc(p.name)).join(', ');
-      return `<span style="color:${color};font-weight:700;">${trophy} ${esc(name)}</span> <span class="kt-team-players">${players}</span>`;
-    }
-    return `<span style="color:#ffd700;font-weight:700;">${trophy} ${esc(name)}</span>`;
+  function timeAgo(ms) {
+    if (!ms) return '';
+    const s = Math.max(0, (Date.now() - ms) / 1000);
+    if (s < 60) return 'just now';
+    if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+    const d = new Date(ms);
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   }
 
-  // A round's state: 'won', 'draw' (ended with no scorer), 'live' (still being
-  // played) or 'unfinished' (the game moved on or ended before it finished).
-  function roundState(r, g, kt) {
-    if (r.endStep != null) return r.winnerName ? 'won' : 'draw';
-    const isLastRound = g.rounds[g.rounds.length - 1] === r;
-    const isCurrentGame = kt?._currentGame === g;
-    return isLastRound && isCurrentGame && !g.abandoned ? 'live' : 'unfinished';
+  const MODE_NAMES = { b: 'Classic', bs: 'Simple', ar: 'Arrows', ard: 'Death Arrows', sp: 'Grapple', v: 'VTOL', f: 'Football' };
+  function modeName(mode) {
+    if (!mode || !mode.mode) return '';
+    return MODE_NAMES[mode.mode] || 'Custom';
   }
 
-  function roundWinnerLabel(r, g, kt) {
-    const state = roundState(r, g, kt);
-    if (state === 'live') return '<span class="kt-list-status kt-list-status--inprog">In progress</span>';
-    if (state === 'unfinished') return '<span class="kt-list-status kt-list-status--abandoned">Not finished</span>';
-    if (state === 'draw') return '<span class="kt-list-status kt-list-status--draw">Draw</span>';
-    const name = r.winnerName;
-    const color = teamColor(name);
-    if (r.isTeamMode && r.winnerTeamPlayers?.length) {
-      const players = r.winnerTeamPlayers.map(p => esc(p.name)).join(', ');
-      return `<span class="kt-list-status" style="color:${color}">🥇 ${esc(name)}</span> <span class="kt-team-players">${players}</span>`;
-    }
-    return `<span class="kt-list-status kt-list-status--win">🥇 ${esc(name)}</span>`;
+  function nameHTML(name) {
+    const c = teamColor(name);
+    return c ? `<span class="kt-team" style="color:${c}">${esc(name)}</span>` : esc(name);
   }
 
   window.getTracker = function getTracker() {
@@ -54,18 +53,94 @@
     } catch (_) { return null; }
   };
 
+  // ── Saved history ─────────────────────────────────────────────────────────
+  let savedGames = [];          // snapshots from storage, oldest first
+  let savedLoaded = false;
+  let saving = Promise.resolve();
+
+  async function loadSaved() {
+    if (!History || !window.bonkverse?.store) return;
+    const value = await window.bonkverse.store.get(History.STORAGE_KEY);
+    savedGames = History.mergeHistory(value, []);
+    savedLoaded = true;
+  }
+
+  // Save every finished game of this session that isn't saved yet.
+  function saveFinished() {
+    saving = saving.then(async () => {
+      const kt = getTracker();
+      if (!History || !kt?.session || !window.bonkverse?.store) return;
+      if (!savedLoaded) await loadSaved();
+      const have = new Set(savedGames.map((g) => g.id));
+      const fresh = kt.session.games
+        .filter((g) => g.id && !have.has(g.id) && History.isFinished(g))
+        .map((g) => History.snapshotGame(g, kt, false));
+      if (!fresh.length) return;
+      savedGames = History.mergeHistory(savedGames, fresh);
+      await window.bonkverse.store.set(History.STORAGE_KEY, savedGames);
+    }).catch((err) => console.error('[Bonkverse] Saving Kill Tracker history failed', err));
+    return saving;
+  }
+
+  async function clearSaved() {
+    savedGames = [];
+    await window.bonkverse?.store?.remove(History.STORAGE_KEY);
+  }
+
+  // Everything the History tab lists: this session's games (live snapshots)
+  // and saved games from earlier sessions. Newest first.
+  function historyGames() {
+    const kt = getTracker();
+    const session = [];
+    if (kt?.session && History) {
+      kt.session.games.forEach((g, i) => {
+        if (!g.rounds.length && !History.isFinished(g)) return; // nothing to show yet
+        session.push({ ...History.snapshotGame(g, kt, kt._currentGame === g), session: true, label: `Game ${i + 1}` });
+      });
+    }
+    const inSession = new Set(session.map((g) => g.id));
+    const earlier = savedGames.filter((g) => !inSession.has(g.id));
+    return {
+      session: session.reverse(),
+      earlier: earlier.slice().reverse(),
+    };
+  }
+
+  function findGame(id) {
+    const { session, earlier } = historyGames();
+    return session.find((g) => g.id === id) || earlier.find((g) => g.id === id) || null;
+  }
+
   // ── Kill feed overlay ─────────────────────────────────────────────────────
-  function showFeedEntry(entry) {
+  // One toast per kill ("A killed B"), and assists on their own gold toast
+  // right under it, so neither gets cut off.
+  function addFeedRow(kind, icon, text) {
     const feed = document.getElementById('bonkKillFeed');
     if (!feed) return;
     const row = document.createElement('div');
-    row.classList.add('kt-feed-row');
-    row.style.borderLeftColor = entry.color;
-    row.innerHTML = `<span class="kt-feed-icon">${entry.icon}</span><span class="kt-feed-text" style="color:${entry.color};">${esc(entry.msg)}</span>`;
+    row.className = 'kt-feed-row kt-feed-row--' + kind;
+    row.innerHTML = `<span class="kt-feed-icon" aria-hidden="true">${icon}</span><span class="kt-feed-text">${esc(text)}</span>`;
     feed.appendChild(row);
     const rows = feed.querySelectorAll('.kt-feed-row');
     if (rows.length > 6) rows[0].remove();
     setTimeout(() => { row.classList.add('kt-feed-out'); setTimeout(() => row.remove(), 400); }, 3500);
+  }
+
+  function showFeedEntry(entry) {
+    const raw = entry.raw;
+    if (!raw) {
+      // Older tracker without the raw event: show its text as is.
+      addFeedRow(entry.icon === '💀' ? 'death' : 'kill', entry.icon || '⚔️', entry.msg);
+      return;
+    }
+    if (raw.killerName == null) {
+      addFeedRow('death', '💀', `${raw.victimName} died`);
+      return;
+    }
+    addFeedRow('kill', '⚔️', `${raw.killerName} killed ${raw.victimName}`);
+    if (raw.assisterNames?.length) {
+      addFeedRow('assist', '🤝', `${raw.assisterNames.join(', ')} assisted`);
+    }
   }
 
   // ── Live tab ──────────────────────────────────────────────────────────────
@@ -75,317 +150,302 @@
     if (!content) return;
 
     if (!kt || !kt._currentGame) {
-      content.innerHTML = `<div class="kt-empty">Waiting for game…</div>`;
+      content.innerHTML = `<div class="kt-empty">Waiting for a game…</div>`;
       return;
     }
 
-    const game = kt._currentGame;
     const wl = kt._lastKnownWl ?? '?';
     const round = kt.roundNumber;
     const scores = kt.scores;
     const rows = kt.getRows();
-
-    // ── Game status bar ───────────────────────────────────────────────────
-    // Show every player's current round score as large pill badges
     const isTeams = kt.isTeamMode?.() ?? false;
-    // In team mode, build pills per team instead of per player
+
+    // Score pills: per player in FFA, per team in team games.
     const scorePills = (() => {
       if (!isTeams) {
-        return rows.map(r => {
-          const roundScore = scores[r.id] ?? 0;
-          const isLeading = rows.every(o => (scores[o.id] ?? 0) <= roundScore) && roundScore > 0;
-          return `<div class="kt-score-pill ${isLeading ? 'kt-score-pill--lead' : ''}">
+        return rows.map((r) => {
+          const s = scores[r.id] ?? 0;
+          const lead = s > 0 && rows.every((o) => (scores[o.id] ?? 0) <= s);
+          return `<div class="kt-score-pill${lead ? ' kt-score-pill--lead' : ''}">
             <span class="kt-score-pill-name">${esc(r.player)}</span>
-            <span class="kt-score-pill-score">${roundScore}</span>
+            <span class="kt-score-pill-score">${s}</span>
             <span class="kt-score-pill-wl">/ ${wl}</span>
           </div>`;
         }).join('');
       }
-      // Team mode: group by team
       const teams = {};
       for (let i = 0; i < scores.length; i++) {
         if (scores[i] == null) continue;
-        const tName = kt.getTeamName(i);
-        teams[tName] = { score: scores[i], color: teamColor(tName), bg: teamBg(tName) };
+        teams[kt.getTeamName(i)] = scores[i];
       }
-      const maxScore = Math.max(0, ...Object.values(teams).map(t => t.score));
-      return Object.entries(teams).map(([tName, t]) => {
-        const isLeading = t.score === maxScore && t.score > 0;
-        return `<div class="kt-score-pill" style="${isLeading ? `border-color:${t.color};background:${t.bg};` : ''}">
-          <span class="kt-score-pill-name" style="color:${t.color}">${esc(tName)}</span>
-          <span class="kt-score-pill-score" style="${isLeading ? `color:${t.color}` : ''}">${t.score}</span>
+      const max = Math.max(0, ...Object.values(teams));
+      return Object.entries(teams).map(([name, s]) => {
+        const lead = s === max && s > 0;
+        return `<div class="kt-score-pill${lead ? ' kt-score-pill--lead' : ''}">
+          <span class="kt-score-pill-name">${nameHTML(name)}</span>
+          <span class="kt-score-pill-score">${s}</span>
           <span class="kt-score-pill-wl">/ ${wl}</span>
         </div>`;
       }).join('');
     })();
 
-    const roundLabel = kt.matchOver
-      ? `<span class="kt-status-badge kt-status-badge--done">Match over</span>`
+    const status = kt.matchOver
+      ? `<span class="kt-badge kt-badge--done">Match over</span>`
       : round > 0
-        ? `<span class="kt-status-badge kt-status-badge--live">Round ${round}</span>`
-        : `<span class="kt-status-badge kt-status-badge--wait">Starting…</span>`;
+        ? `<span class="kt-badge kt-badge--live">Round ${round}</span>`
+        : `<span class="kt-badge">Starting…</span>`;
 
-    // ── Kill table ────────────────────────────────────────────────────────
-    let tableHTML = '';
+    const mode = kt._currentGame.mode;
+    const modeNote = mode && !mode.builtIn && mode.mode
+      ? `<div class="kt-note">${esc(modeName(mode))} mode: kills show here but won't count for Bonkverse stats.</div>`
+      : '';
+
+    let table;
     if (rows.length) {
-      const tableRows = rows.map(r => {
-        const kd = r.deaths === 0 ? (r.kills > 0 ? '∞' : '—') : (r.kills / r.deaths).toFixed(2);
-        return `<tr>
-          <td class="kt-td-player">${esc(r.player)}</td>
-          <td class="kt-td-k">${r.kills}</td>
-          <td class="kt-td-d">${r.deaths}</td>
-          <td class="kt-td-a">${r.assists || 0}</td>
-          <td class="kt-td-kd">${kd}</td>
-        </tr>`;
-      }).join('');
-      tableHTML = `
+      table = `
         <table class="kt-table">
           <thead><tr>
             <th class="kt-th-player">Player</th>
-            <th>K</th><th>D</th><th title="Assists">A</th><th>K/D</th>
+            <th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th><th>K/D</th>
           </tr></thead>
-          <tbody>${tableRows}</tbody>
+          <tbody>${rows.map((r) => {
+            const kd = r.deaths === 0 ? (r.kills > 0 ? '∞' : '—') : (r.kills / r.deaths).toFixed(2);
+            return `<tr>
+              <td class="kt-td-player">${esc(r.player)}</td>
+              <td class="kt-td-k">${r.kills}</td>
+              <td class="kt-td-d">${r.deaths}</td>
+              <td class="kt-td-a">${r.assists || 0}</td>
+              <td class="kt-td-kd">${kd}</td>
+            </tr>`;
+          }).join('')}</tbody>
         </table>`;
     } else {
-      tableHTML = `<div class="kt-empty">No kills yet this round.</div>`;
+      table = `<div class="kt-empty">No kills yet this game.</div>`;
     }
 
     content.innerHTML = `
       <div class="kt-live-header">
-        <div class="kt-score-pills">${scorePills || '<span class="kt-empty-inline">No players yet</span>'}</div>
-        ${roundLabel}
+        <div class="kt-score-pills">${scorePills || '<span class="kt-muted">No players yet</span>'}</div>
+        ${status}
       </div>
-      <div class="kt-divider"></div>
-      <div class="kt-section-label">This game · kills</div>
-      ${tableHTML}
+      ${modeNote}
+      <div class="kt-section-label">This game</div>
+      ${table}
     `;
   }
 
-  // ── Session tab ───────────────────────────────────────────────────────────
-  let _historyView = null;
+  // ── History tab ───────────────────────────────────────────────────────────
+  // null = game list; { gameId } = a game's rounds; { gameId, roundIdx } = a round.
+  let historyView = null;
+  let clearArmed = false;
 
   function renderHistoryTab() {
-    const kt = getTracker();
     const container = document.getElementById('ktHistoryContent');
     if (!container) return;
+    if (historyView && !findGame(historyView.gameId)) historyView = null;
+    if (!historyView) renderGameList(container);
+    else if (historyView.roundIdx === undefined) renderRoundList(container, findGame(historyView.gameId));
+    else renderRoundDetail(container, findGame(historyView.gameId), historyView.roundIdx);
+  }
 
-    if (!kt || !kt.session?.games.length) {
-      container.innerHTML = '<div class="kt-empty">No session history yet.<br>Play a game to start recording!</div>';
-      return;
+  function gameStatusHTML(g) {
+    if (g.winnerName) return `<span class="kt-status kt-status--win">🏆 ${nameHTML(g.winnerName)}</span>`;
+    if (g.live) return '<span class="kt-status kt-status--live">In progress</span>';
+    return '<span class="kt-status kt-status--quiet">Abandoned</span>';
+  }
+
+  function roundStatusHTML(r) {
+    switch (r.state) {
+      case 'won': return `<span class="kt-status kt-status--win">🥇 ${nameHTML(r.winnerName)}</span>`;
+      case 'draw': return '<span class="kt-status kt-status--quiet">Draw</span>';
+      case 'live': return '<span class="kt-status kt-status--live">In progress</span>';
+      default: return '<span class="kt-status kt-status--quiet">Not finished</span>';
+    }
+  }
+
+  function gameRowHTML(g, label) {
+    const kills = History.totalKills(g);
+    const scores = g.finalScores.map((s) => `${esc(s.name)}: ${s.score}`).join(' · ');
+    const meta = [modeName(g.mode), plural(g.rounds.length, 'round'), plural(kills, 'kill')].filter(Boolean).join(' · ');
+    return `
+      <button type="button" class="kt-row" data-game="${esc(g.id)}">
+        <span class="kt-row-top"><span class="kt-row-label">${esc(label)}</span>${gameStatusHTML(g)}</span>
+        <span class="kt-row-bottom"><span class="kt-muted">${meta}</span>${scores ? `<span class="kt-muted">${scores}</span>` : ''}</span>
+        <span class="kt-chevron" aria-hidden="true">›</span>
+      </button>`;
+  }
+
+  function renderGameList(container) {
+    const { session, earlier } = historyGames();
+
+    // Wins this session.
+    const wins = {};
+    for (const g of session) if (g.winnerName) wins[g.winnerName] = (wins[g.winnerName] || 0) + 1;
+    const winList = Object.entries(wins).sort((a, b) => b[1] - a[1]);
+
+    let html = '';
+    if (winList.length) {
+      html += `<div class="kt-summary">
+        <div class="kt-section-label">Wins this session</div>
+        <div class="kt-chips">${winList.map(([n, w]) => `<span class="kt-chip">${nameHTML(n)} <strong>${w}</strong></span>`).join('')}</div>
+      </div>`;
     }
 
-    if (_historyView === null) {
-      renderGameList(kt, container);
-    } else if (_historyView.roundIdx === undefined) {
-      renderRoundList(kt, container, _historyView.gameIdx);
+    html += '<div class="kt-section-label">This session</div>';
+    if (session.length) {
+      html += '<div class="kt-list">' + session.map((g) => gameRowHTML(g, g.label)).join('') + '</div>';
     } else {
-      renderRoundDetail(kt, container, _historyView.gameIdx, _historyView.roundIdx);
-    }
-  }
-
-  function renderGameList(kt, container) {
-    const games = kt.session.games;
-
-    // Session summary: wins per player across all completed games
-    const winCounts = {};
-    for (const g of games) {
-      if (g.winnerName) winCounts[g.winnerName] = (winCounts[g.winnerName] || 0) + 1;
-    }
-    const topWinners = Object.entries(winCounts).sort((a, b) => b[1] - a[1]);
-
-    let summaryHTML = '';
-    if (topWinners.length) {
-      summaryHTML = `<div class="kt-session-summary">
-        <div class="kt-session-summary-label">Session wins</div>
-        <div class="kt-session-summary-pills">
-          ${topWinners.map(([name, w]) =>
-            `<div class="kt-win-pill"><span class="kt-win-pill-name">${esc(name)}</span><span class="kt-win-pill-count">${w}W</span></div>`
-          ).join('')}
-        </div>
-      </div>`;
+      html += '<div class="kt-empty">No games yet this session.</div>';
     }
 
-    let listHTML = '<div class="kt-list">';
-    for (let i = games.length - 1; i >= 0; i--) {
-      const g = games[i];
-      const totalKills = g.rounds.reduce((s, r) => s + (r.kills?.length || 0), 0);
-      const isAbandoned = g.abandoned && g.winnerId == null;
-      const isInProgress = g.winnerId == null && !g.abandoned;
-
-      const scoreEntries = Object.entries(g.finalScores || {});
-      const scoreStr = scoreEntries.length
-        ? scoreEntries.map(([id, w]) => `${esc(kt.getScoreName(Number(id)))}: ${w}`).join(' · ')
-        : '';
-
-      let statusHTML;
-      if (g.winnerName) {
-        statusHTML = winnerLabel(g, '🏆');
-      } else if (isAbandoned) {
-        statusHTML = '<span class="kt-list-status kt-list-status--abandoned">Abandoned</span>';
-      } else {
-        statusHTML = '<span class="kt-list-status kt-list-status--inprog">In progress</span>';
-      }
-
-      listHTML += `
-        <div class="kt-list-row kt-list-clickable" data-game="${i}">
-          <div class="kt-list-row-top">
-            <span class="kt-list-label">Game ${g.gameNumber}</span>
-            ${statusHTML}
-          </div>
-          <div class="kt-list-row-bottom">
-            <span class="kt-list-meta">${g.rounds.length} round${g.rounds.length !== 1 ? 's' : ''} · ${totalKills} kill${totalKills !== 1 ? 's' : ''}</span>
-            ${scoreStr ? `<span class="kt-list-scores">${scoreStr}</span>` : ''}
-          </div>
-          <span class="kt-chevron">›</span>
-        </div>`;
-    }
-    listHTML += '</div>';
-
-    container.innerHTML = summaryHTML + listHTML;
-
-    container.querySelectorAll('[data-game]').forEach(el => {
-      el.addEventListener('click', () => {
-        _historyView = { gameIdx: Number(el.dataset.game) };
-        renderHistoryTab();
-      });
-    });
-  }
-
-  function renderRoundList(kt, container, gameIdx) {
-    const g = kt.session.games[gameIdx];
-    if (!g) return;
-
-    // Game-level kill summary
-    const killMap = {};
-    for (const r of g.rounds) {
-      for (const k of r.kills || []) {
-        if (k.killerName) killMap[k.killerName] = (killMap[k.killerName] || 0) + 1;
-      }
-    }
-    const killSummary = Object.entries(killMap).sort((a, b) => b[1] - a[1]);
-
-    const scoreEntries = Object.entries(g.finalScores || {});
-    const scorePillsHTML = scoreEntries.length
-      ? `<div class="kt-score-pills kt-score-pills--sm">
-          ${scoreEntries.map(([id, w]) =>
-            `<div class="kt-score-pill"><span class="kt-score-pill-name" style="color:${teamColor(kt.getScoreName(Number(id)))}">${esc(kt.getScoreName(Number(id)))}</span><span class="kt-score-pill-score">${w}</span></div>`
-          ).join('')}
-        </div>` : '';
-
-    let html = `
-      <div class="kt-breadcrumb">
-        <span class="kt-back" id="ktHistBack">‹ All Games</span>
-        <span class="kt-breadcrumb-sep">/</span>
-        <span>Game ${g.gameNumber}</span>
-      </div>`;
-
-    if (g.winnerName) {
-      html += `<div class="kt-game-winner-banner">${winnerLabel(g, '🏆')} won</div>`;
-    }
-    if (scorePillsHTML) html += scorePillsHTML;
-
-    if (killSummary.length) {
-      html += `<div class="kt-kill-summary">${killSummary.map(([name, k]) =>
-        `<span class="kt-kill-chip">⚔️ ${esc(name)} <strong>${k}</strong></span>`
-      ).join('')}</div>`;
+    if (earlier.length) {
+      html += '<div class="kt-section-label kt-section-label--gap">Earlier</div>';
+      html += '<div class="kt-list">' + earlier.map((g) => gameRowHTML(g, timeAgo(g.endedAt || g.startedAt) || 'Earlier game')).join('') + '</div>';
     }
 
-    html += '<div class="kt-divider"></div><div class="kt-list">';
-    for (let i = 0; i < g.rounds.length; i++) {
-      const r = g.rounds[i];
-      const winnerHTML = roundWinnerLabel(r, g, kt);
-      html += `
-        <div class="kt-list-row kt-list-clickable" data-round="${i}">
-          <div class="kt-list-row-top">
-            <span class="kt-list-label">Round ${r.roundNumber}</span>
-            ${winnerHTML}
-          </div>
-          <div class="kt-list-row-bottom">
-            <span class="kt-list-meta">${r.kills.length} kill${r.kills.length !== 1 ? 's' : ''}</span>
-          </div>
-          <span class="kt-chevron">›</span>
-        </div>`;
-    }
-    if (!g.rounds.length) html += '<div class="kt-empty">No rounds recorded.</div>';
-    html += '</div>';
+    const savedCount = savedGames.length;
+    html += `<div class="kt-footer">
+      <span class="kt-muted">${savedCount ? `${plural(savedCount, 'game')} saved on this browser (last ${History.MAX_GAMES})` : 'Finished games are saved on this browser'}</span>
+      ${savedCount ? `<button type="button" class="kt-btn kt-btn--ghost${clearArmed ? ' kt-btn--danger' : ''}" id="ktClearHistory">${clearArmed ? 'Click again to clear' : 'Clear saved'}</button>` : ''}
+    </div>`;
 
     container.innerHTML = html;
-    document.getElementById('ktHistBack')?.addEventListener('click', () => { _historyView = null; renderHistoryTab(); });
-    container.querySelectorAll('[data-round]').forEach(el => {
-      el.addEventListener('click', () => {
-        _historyView = { gameIdx, roundIdx: Number(el.dataset.round) };
-        renderHistoryTab();
-      });
+    container.querySelectorAll('[data-game]').forEach((el) => {
+      el.addEventListener('click', () => { historyView = { gameId: el.dataset.game }; renderHistoryTab(); });
     });
-  }
-
-  function renderRoundDetail(kt, container, gameIdx, roundIdx) {
-    const g = kt.session.games[gameIdx];
-    const r = g?.rounds[roundIdx];
-    if (!r) return;
-
-    let html = `
-      <div class="kt-breadcrumb">
-        <span class="kt-back" id="ktHistBack">‹ Game ${g.gameNumber}</span>
-        <span class="kt-breadcrumb-sep">/</span>
-        <span>Round ${r.roundNumber}</span>
-      </div>
-      <div class="kt-round-winner-banner">
-        ${r.winnerName
-          ? (() => {
-              const color = teamColor(r.winnerName);
-              const teamStr = (r.isTeamMode && r.winnerTeamPlayers?.length)
-                ? ' <span class="kt-team-players">' + r.winnerTeamPlayers.map(p => esc(p.name)).join(', ') + '</span>'
-                : '';
-              return `<span style="color:${color};font-weight:700;">🥇 ${esc(r.winnerName)}</span> scored${teamStr}`;
-            })()
-          : ({
-              live: '<span style="color:#888">In progress</span>',
-              unfinished: '<span style="color:#c07040">Not finished</span>',
-            }[roundState(r, g, kt)] || '<span style="color:#888">No scorer — draw</span>')}
-      </div>`;
-
-    if (!r.kills.length) {
-      html += '<div class="kt-empty">No kills this round.</div>';
-    } else {
-      html += '<div class="kt-kill-list">';
-      for (let i = 0; i < r.kills.length; i++) {
-        const k = r.kills[i];
-        let icon, msg, color;
-        if (k.killer != null) {
-          icon = '⚔️'; color = '#ff6b6b';
-          msg = `<span class="kt-kill-actor">${esc(k.killerName)}</span> <span class="kt-kill-verb">killed</span> <span class="kt-kill-victim">${esc(k.victimName)}</span>${k.assisterNames?.length ? ` <span class="kt-kill-assist">assist ${k.assisterNames.map(esc).join(', ')}</span>` : ''} <span class="kt-kill-cause">${esc(k.cause)}</span>`;
-        } else if (k.selfKill) {
-          icon = '💥'; color = '#ffa94d';
-          msg = `<span class="kt-kill-actor" style="color:#ffa94d">${esc(k.victimName)}</span> <span class="kt-kill-verb">self-destructed</span>`;
-        } else {
-          icon = '💀'; color = '#868e96';
-          msg = `<span class="kt-kill-victim">${esc(k.victimName)}</span> <span class="kt-kill-verb">died</span> <span class="kt-kill-cause">${esc(k.cause)}</span>`;
-        }
-        html += `<div class="kt-kill-row" style="border-left-color:${color}">
-          <span class="kt-kill-num">${i + 1}</span>
-          <span class="kt-kill-icon">${icon}</span>
-          <span class="kt-kill-text">${msg}</span>
-        </div>`;
+    document.getElementById('ktClearHistory')?.addEventListener('click', async () => {
+      if (!clearArmed) {
+        clearArmed = true;
+        renderHistoryTab();
+        setTimeout(() => { clearArmed = false; renderHistoryTab(); }, 3000);
+        return;
       }
-      html += '</div>';
-    }
-
-    container.innerHTML = html;
-    document.getElementById('ktHistBack')?.addEventListener('click', () => {
-      _historyView = { gameIdx };
+      clearArmed = false;
+      await clearSaved();
       renderHistoryTab();
     });
   }
 
-  // ── Main UI attachment ────────────────────────────────────────────────────
-  function attachKillTrackerUI() {
-    if (window.top !== window) return;
-    if (document.getElementById('bonkKillTrackerPanel')) return;
+  function breadcrumb(parts) {
+    return `<nav class="kt-breadcrumb">${parts.map((p) => p.back
+      ? `<button type="button" class="kt-back" data-back="${p.back}">‹ ${esc(p.label)}</button>`
+      : `<span>${esc(p.label)}</span>`).join('<span class="kt-sep">/</span>')}</nav>`;
+  }
 
-    const style = document.createElement('style');
-    style.textContent = `
-/* ── Panel shell ─────────────────────────────────────── */
+  function wireBack(container) {
+    container.querySelectorAll('[data-back]').forEach((el) => {
+      el.addEventListener('click', () => {
+        historyView = el.dataset.back === 'games' ? null : { gameId: historyView.gameId };
+        renderHistoryTab();
+      });
+    });
+  }
+
+  function gameTitle(g) {
+    return g.session ? g.label : (timeAgo(g.endedAt || g.startedAt) || 'Earlier game');
+  }
+
+  function renderRoundList(container, g) {
+    if (!g) return;
+    const killers = {};
+    for (const r of g.rounds) for (const k of r.kills) if (k.killerName) killers[k.killerName] = (killers[k.killerName] || 0) + 1;
+    const topKillers = Object.entries(killers).sort((a, b) => b[1] - a[1]);
+
+    let html = breadcrumb([{ label: 'All games', back: 'games' }, { label: gameTitle(g) }]);
+    if (g.winnerName) {
+      const team = g.isTeamMode && g.winnerTeamPlayers.length ? ` <span class="kt-muted">${g.winnerTeamPlayers.map((p) => esc(p.name)).join(', ')}</span>` : '';
+      html += `<div class="kt-banner">🏆 ${nameHTML(g.winnerName)} won${team}</div>`;
+    }
+    if (g.finalScores.length) {
+      html += `<div class="kt-chips">${g.finalScores.map((s) => `<span class="kt-chip">${nameHTML(s.name)} <strong>${s.score}</strong></span>`).join('')}</div>`;
+    }
+    if (topKillers.length) {
+      html += `<div class="kt-chips">${topKillers.map(([n, k]) => `<span class="kt-chip">⚔️ ${esc(n)} <strong>${k}</strong></span>`).join('')}</div>`;
+    }
+
+    html += '<div class="kt-list">';
+    g.rounds.forEach((r, i) => {
+      const kills = r.kills.filter((k) => k.killerName).length;
+      html += `
+        <button type="button" class="kt-row" data-round="${i}">
+          <span class="kt-row-top"><span class="kt-row-label">Round ${r.roundNumber}</span>${roundStatusHTML(r)}</span>
+          <span class="kt-row-bottom"><span class="kt-muted">${plural(kills, 'kill')}</span></span>
+          <span class="kt-chevron" aria-hidden="true">›</span>
+        </button>`;
+    });
+    if (!g.rounds.length) html += '<div class="kt-empty">No rounds recorded.</div>';
+    html += '</div>';
+
+    container.innerHTML = html;
+    wireBack(container);
+    container.querySelectorAll('[data-round]').forEach((el) => {
+      el.addEventListener('click', () => { historyView = { gameId: g.id, roundIdx: Number(el.dataset.round) }; renderHistoryTab(); });
+    });
+  }
+
+  function renderRoundDetail(container, g, roundIdx) {
+    const r = g?.rounds[roundIdx];
+    if (!r) return;
+
+    let banner;
+    if (r.state === 'won') {
+      const team = r.isTeamMode && r.winnerTeamPlayers.length ? ` <span class="kt-muted">${r.winnerTeamPlayers.map((p) => esc(p.name)).join(', ')}</span>` : '';
+      banner = `🥇 ${nameHTML(r.winnerName)} scored${team}`;
+    } else {
+      banner = { draw: 'Draw: nobody scored', live: 'In progress', unfinished: 'Not finished' }[r.state] || '';
+    }
+
+    let html = breadcrumb([{ label: 'All games', back: 'games' }, { label: gameTitle(g), back: 'game' }, { label: `Round ${r.roundNumber}` }]);
+    html += `<div class="kt-banner">${banner}</div>`;
+
+    if (!r.kills.length) {
+      html += '<div class="kt-empty">No kills this round.</div>';
+    } else {
+      html += '<ol class="kt-kills">';
+      for (const k of r.kills) {
+        const assist = k.assisterNames.length ? ` <span class="kt-kill-assist">assist ${k.assisterNames.map(esc).join(', ')}</span>` : '';
+        const cause = k.cause ? ` <span class="kt-kill-cause">${esc(k.cause)}</span>` : '';
+        html += k.killerName
+          ? `<li class="kt-kill kt-kill--kill"><span aria-hidden="true">⚔️</span><span><strong class="kt-kill-actor">${esc(k.killerName)}</strong> killed <span class="kt-kill-victim">${esc(k.victimName)}</span>${assist}${cause}</span></li>`
+          : `<li class="kt-kill kt-kill--death"><span aria-hidden="true">💀</span><span><span class="kt-kill-victim">${esc(k.victimName)}</span> died${cause}</span></li>`;
+      }
+      html += '</ol>';
+    }
+
+    container.innerHTML = html;
+    wireBack(container);
+  }
+
+  // ── Styles ────────────────────────────────────────────────────────────────
+  // RFC-0002 tokens, default "Bonkverse" theme values.
+  const CSS = `
+#bonkKillTrackerPanel, #bonkKillFeed {
+  --bv-page: #192630;
+  --bv-card: #263845;
+  --bv-thumb: #1C2B36;
+  --bv-header: #2A4054;
+  --bv-outline: #405464;
+  --bv-control-border: #83949E;
+  --bv-text: #E7ECEE;
+  --bv-muted: #B3BEC4;
+  --bv-link: #8BD2C5;
+  --bv-selected: #314B4C;
+  --bv-gold: #E5BF68;
+  --bv-danger: #FF8A80;
+  --bv-action: #79554A;
+  --bv-action-hover: #855E52;
+  --bv-action-ink: #F5EDE7;
+  --bv-action-border: #A37B69;
+  font-family: "Jost", system-ui, sans-serif;
+  font-feature-settings: "ss01" 1;
+  color: var(--bv-text);
+  text-align: left;
+  line-height: 1.35;
+  letter-spacing: normal;
+}
+#bonkKillTrackerPanel *, #bonkKillFeed * { box-sizing: border-box; }
+
+/* Panel */
 #bonkKillTrackerPanel {
   display: none;
   position: fixed;
@@ -393,473 +453,344 @@
   left: 50%;
   transform: translateX(-50%);
   width: 480px;
-  font-family: "Jost", system-ui, sans-serif;
-  background: hsla(214, 35%, 13%, 0.97);
-  border: 2px solid #00b8a9;
-  border-radius: 12px;
-  box-shadow: 0 0 0 1px rgba(0,184,169,0.15), 0 8px 40px rgba(0,0,0,0.6), 0 0 24px rgba(0,184,169,0.12);
-  color: #d4e0e8;
+  max-width: calc(100vw - 32px);
+  background: var(--bv-card);
+  border: 1px solid var(--bv-outline);
+  border-radius: 9px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
   z-index: 2147483647;
   overflow: hidden;
+  font-size: 14px;
 }
+#bonkKillTrackerPanel button { font: inherit; }
 
-/* ── Header ──────────────────────────────────────────── */
 #ktHeader {
-  padding: 10px 14px;
-  cursor: move;
-  background: hsla(214, 35%, 10%, 0.8);
-  border-bottom: 1px solid rgba(0,184,169,0.25);
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--bv-header);
+  cursor: move;
   user-select: none;
 }
-#ktHeader .kt-title {
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #00e6d4;
-}
-#ktHeader .kt-hint {
-  font-size: 10px;
-  color: rgba(255,255,255,0.28);
-  margin-left: 8px;
-  font-weight: 400;
-  letter-spacing: 0;
-  text-transform: none;
-}
+.kt-title { font-size: 15px; font-weight: 700; }
+.kt-hint { font-size: 12px; font-weight: 400; color: var(--bv-muted); margin-left: 8px; }
 .kt-header-btns { display: flex; gap: 6px; }
-.kt-btn {
-  background: rgba(0,184,169,0.12);
-  border: 1px solid rgba(0,184,169,0.35);
-  border-radius: 5px;
-  color: #7ecfc8;
-  padding: 3px 9px;
-  font-family: "Jost", system-ui, sans-serif;
-  font-size: 11px;
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-}
-.kt-btn:hover {
-  background: rgba(0,184,169,0.25);
-  color: #00e6d4;
-}
 
-/* ── Tabs ────────────────────────────────────────────── */
-.kt-tabs {
-  display: flex;
-  background: hsla(214, 35%, 11%, 0.6);
-  border-bottom: 1px solid rgba(0,184,169,0.2);
+.kt-btn {
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--bv-control-border);
+  background: transparent;
+  color: var(--bv-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
 }
+.kt-btn:hover { background: var(--bv-selected); }
+.kt-btn:focus-visible, .kt-tab:focus-visible, .kt-row:focus-visible, .kt-back:focus-visible {
+  outline: 2px solid var(--bv-link);
+  outline-offset: 2px;
+}
+.kt-btn--danger { color: var(--bv-danger); border-color: var(--bv-danger); }
+
+/* Tabs */
+.kt-tabs { display: flex; border-bottom: 1px solid var(--bv-outline); }
 .kt-tab {
   flex: 1;
-  padding: 8px 0;
-  text-align: center;
-  font-size: 11px;
+  padding: 9px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--bv-muted);
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   cursor: pointer;
-  color: rgba(255,255,255,0.35);
-  transition: color 0.15s, background 0.15s;
 }
-.kt-tab:hover { color: rgba(255,255,255,0.6); background: rgba(0,184,169,0.07); }
-.kt-tab.active {
-  color: #00e6d4;
-  border-bottom: 2px solid #00b8a9;
-  margin-bottom: -1px;
-}
+.kt-tab:hover { color: var(--bv-text); }
+.kt-tab.active { color: var(--bv-link); border-bottom-color: var(--bv-link); }
 
-/* ── Body ────────────────────────────────────────────── */
+/* Body */
 #ktBody {
   padding: 12px 14px 14px;
-  max-height: 360px;
+  max-height: 380px;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: rgba(0,184,169,0.3) transparent;
+  scrollbar-color: var(--bv-outline) transparent;
 }
-#ktBody::-webkit-scrollbar { width: 4px; }
-#ktBody::-webkit-scrollbar-thumb { background: rgba(0,184,169,0.3); border-radius: 2px; }
 
-/* ── Live tab: score pills ───────────────────────────── */
-.kt-live-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 10px;
+.kt-muted { color: var(--bv-muted); font-size: 13px; }
+.kt-empty { padding: 18px 8px; text-align: center; color: var(--bv-muted); font-size: 13px; }
+.kt-note {
+  margin: 0 0 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--bv-thumb);
+  color: var(--bv-muted);
+  font-size: 13px;
 }
-.kt-score-pills {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex: 1;
+.kt-section-label {
+  margin: 0 0 6px;
+  color: var(--bv-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
-.kt-score-pills--sm .kt-score-pill { padding: 4px 8px; }
+.kt-section-label--gap { margin-top: 14px; }
+
+/* Live: score pills and status */
+.kt-live-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.kt-score-pills { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
 .kt-score-pill {
   display: flex;
   align-items: baseline;
   gap: 5px;
-  background: rgba(255,255,255,0.06);
-  border: 1px solid rgba(0,184,169,0.2);
-  border-radius: 7px;
   padding: 5px 10px;
-  transition: border-color 0.2s;
+  border-radius: 9px;
+  background: var(--bv-thumb);
 }
-.kt-score-pill--lead {
-  background: rgba(0,184,169,0.12);
-  border-color: #00b8a9;
-  box-shadow: 0 0 8px rgba(0,184,169,0.2);
-}
-.kt-score-pill-name {
-  font-size: 12px;
-  color: #a8c4cc;
-  white-space: nowrap;
-  max-width: 100px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.kt-score-pill-score {
-  font-size: 20px;
-  font-weight: 700;
-  color: #fff;
-  line-height: 1;
-}
-.kt-score-pill--lead .kt-score-pill-score { color: #00e6d4; }
-.kt-score-pill-wl {
-  font-size: 11px;
-  color: rgba(255,255,255,0.3);
-}
+.kt-score-pill--lead { background: var(--bv-selected); }
+.kt-score-pill-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bv-muted); font-size: 13px; }
+.kt-score-pill-score { font-size: 20px; font-weight: 700; line-height: 1; }
+.kt-score-pill--lead .kt-score-pill-score { color: var(--bv-link); }
+.kt-score-pill-wl { color: var(--bv-muted); font-size: 12px; }
 
-/* ── Status badges ───────────────────────────────────── */
-.kt-status-badge {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  border-radius: 4px;
-  padding: 3px 7px;
-  white-space: nowrap;
+.kt-badge {
   flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--bv-outline);
+  color: var(--bv-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
 }
-.kt-status-badge--live { background: rgba(255,80,80,0.15); color: #ff7070; border: 1px solid rgba(255,80,80,0.3); }
-.kt-status-badge--wait { background: rgba(255,180,50,0.1); color: #ffb832; border: 1px solid rgba(255,180,50,0.25); }
-.kt-status-badge--done { background: rgba(0,184,169,0.12); color: #00e6d4; border: 1px solid rgba(0,184,169,0.3); }
+.kt-badge--live { color: var(--bv-link); border-color: var(--bv-link); }
+.kt-badge--done { color: var(--bv-text); background: var(--bv-selected); border-color: var(--bv-selected); }
 
-/* ── Section label ───────────────────────────────────── */
-.kt-section-label {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(255,255,255,0.25);
-  margin-bottom: 6px;
-  padding-left: 2px;
-}
-
-/* ── Kill table ──────────────────────────────────────── */
-.kt-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-.kt-table thead tr {
-  border-bottom: 1px solid rgba(0,184,169,0.2);
-}
+/* Live: table */
+.kt-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .kt-table th {
   padding: 5px 8px;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: rgba(255,255,255,0.3);
-  text-align: center;
-}
-.kt-th-player { text-align: left !important; }
-.kt-table tbody tr {
-  border-bottom: 1px solid rgba(255,255,255,0.04);
-  transition: background 0.1s;
-}
-.kt-table tbody tr:hover { background: rgba(0,184,169,0.07); }
-.kt-td-player { padding: 7px 8px; color: #d4e0e8; text-align: left; }
-.kt-td-k, .kt-td-d, .kt-td-a, .kt-td-kd { padding: 7px 8px; text-align: center; }
-.kt-td-a { font-weight: 700; color: #ffd43b; font-size: 14px; }
-.kt-kill-assist { color: #ffd43b; font-size: 12px; }
-.kt-td-k { font-weight: 700; color: #00e6d4; font-size: 14px; }
-.kt-td-d { font-weight: 700; color: #ff6b6b; font-size: 14px; }
-.kt-td-kd { color: rgba(255,255,255,0.45); font-size: 12px; }
-
-/* ── Divider ─────────────────────────────────────────── */
-.kt-divider {
-  height: 1px;
-  background: rgba(0,184,169,0.15);
-  margin: 10px 0;
-}
-
-/* ── Empty states ────────────────────────────────────── */
-.kt-empty {
-  padding: 18px 8px;
-  text-align: center;
-  color: rgba(255,255,255,0.25);
+  border-bottom: 1px solid var(--bv-outline);
+  color: var(--bv-muted);
   font-size: 12px;
-  line-height: 1.7;
+  font-weight: 600;
+  text-align: center;
 }
-.kt-empty-inline { color: rgba(255,255,255,0.25); font-size: 12px; }
+.kt-table .kt-th-player { text-align: left; }
+.kt-table td { padding: 7px 8px; text-align: center; border-bottom: 1px solid var(--bv-thumb); }
+.kt-table tbody tr:hover { background: var(--bv-thumb); }
+.kt-td-player { text-align: left !important; }
+.kt-td-k { font-weight: 700; color: var(--bv-link); }
+.kt-td-d { font-weight: 700; color: var(--bv-danger); }
+.kt-td-a { font-weight: 700; }
+.kt-td-kd { color: var(--bv-muted); font-size: 13px; }
 
-/* ── Session: summary strip ──────────────────────────── */
-.kt-session-summary {
-  background: rgba(0,184,169,0.07);
-  border: 1px solid rgba(0,184,169,0.18);
-  border-radius: 8px;
-  padding: 8px 10px;
-  margin-bottom: 10px;
-}
-.kt-session-summary-label {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: rgba(255,255,255,0.3);
-  margin-bottom: 6px;
-}
-.kt-session-summary-pills { display: flex; gap: 6px; flex-wrap: wrap; }
-.kt-win-pill {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  background: rgba(255,215,0,0.08);
-  border: 1px solid rgba(255,215,0,0.2);
-  border-radius: 5px;
-  padding: 3px 8px;
-}
-.kt-win-pill-name { font-size: 12px; color: #d4e0e8; }
-.kt-win-pill-count { font-size: 12px; font-weight: 700; color: #ffd700; }
+/* History: lists */
+.kt-summary { margin-bottom: 12px; }
+.kt-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.kt-chip { padding: 3px 9px; border-radius: 9px; background: var(--bv-thumb); font-size: 13px; }
+.kt-chip strong { margin-left: 3px; }
 
-/* ── Session: list rows ──────────────────────────────── */
-.kt-list { display: flex; flex-direction: column; gap: 5px; }
-.kt-list-row {
+.kt-list { display: flex; flex-direction: column; gap: 6px; }
+.kt-row {
   display: grid;
   grid-template-columns: 1fr auto;
-  grid-template-rows: auto auto;
-  align-items: center;
   gap: 2px 8px;
-  background: rgba(255,255,255,0.04);
-  border-radius: 7px;
+  width: 100%;
   padding: 8px 10px;
-  border-left: 3px solid rgba(0,184,169,0.3);
+  border: 0;
+  border-radius: 9px;
+  background: var(--bv-thumb);
+  color: var(--bv-text);
+  text-align: left;
+  cursor: pointer;
 }
-.kt-list-clickable { cursor: pointer; }
-.kt-list-clickable:hover { background: rgba(0,184,169,0.1); border-left-color: #00b8a9; }
-.kt-list-row-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  grid-column: 1;
-}
-.kt-list-row-bottom {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  grid-column: 1;
-}
-.kt-chevron {
-  grid-column: 2;
-  grid-row: 1 / 3;
-  color: rgba(0,184,169,0.4);
-  font-size: 18px;
-  align-self: center;
-}
-.kt-list-label { font-size: 13px; font-weight: 600; color: #d4e0e8; }
-.kt-list-status { font-size: 11px; font-weight: 600; }
-.kt-list-status--win { color: #ffd700; }
-.kt-list-status--inprog { color: rgba(255,255,255,0.35); font-style: italic; font-weight: 400; }
-.kt-list-status--abandoned { color: #c07040; font-style: italic; font-weight: 400; }
-.kt-list-status--draw { color: rgba(255,255,255,0.3); font-style: italic; font-weight: 400; }
-.kt-list-meta { font-size: 11px; color: rgba(255,255,255,0.3); }
-.kt-list-scores { font-size: 11px; color: rgba(255,255,255,0.45); }
+.kt-row:hover { background: var(--bv-selected); }
+.kt-row-top, .kt-row-bottom { grid-column: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.kt-row-label { font-weight: 600; }
+.kt-chevron { grid-column: 2; grid-row: 1 / 3; align-self: center; color: var(--bv-muted); font-size: 18px; }
 
-/* ── Breadcrumb ──────────────────────────────────────── */
+.kt-status { font-size: 13px; font-weight: 600; }
+.kt-status--win { color: var(--bv-gold); }
+.kt-status--live { color: var(--bv-link); }
+.kt-status--quiet { color: var(--bv-muted); font-weight: 400; font-style: italic; }
+.kt-team { font-weight: 700; }
+
+.kt-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--bv-outline);
+}
+
+/* History: detail */
 .kt-breadcrumb {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
-  color: rgba(255,255,255,0.35);
   margin-bottom: 10px;
   padding-bottom: 8px;
-  border-bottom: 1px solid rgba(0,184,169,0.15);
-}
-.kt-back {
-  color: #00b8a9;
-  cursor: pointer;
-  font-weight: 600;
-}
-.kt-back:hover { color: #00e6d4; text-decoration: underline; }
-.kt-breadcrumb-sep { color: rgba(255,255,255,0.15); }
-
-/* ── Game/round winner banners ───────────────────────── */
-.kt-game-winner-banner {
+  border-bottom: 1px solid var(--bv-outline);
+  color: var(--bv-muted);
   font-size: 13px;
-  font-weight: 600;
-  color: #ffd700;
-  margin-bottom: 8px;
 }
-.kt-round-winner-banner {
-  font-size: 13px;
-  color: #d4e0e8;
-  margin-bottom: 10px;
-  padding: 7px 10px;
-  background: rgba(255,255,255,0.04);
-  border-radius: 6px;
-  border-left: 3px solid rgba(255,215,0,0.4);
-}
+.kt-back { padding: 0; border: 0; background: none; color: var(--bv-link); font-weight: 600; cursor: pointer; }
+.kt-back:hover { text-decoration: underline; }
+.kt-sep { color: var(--bv-outline); }
+.kt-banner { margin-bottom: 10px; padding: 8px 10px; border-radius: 9px; background: var(--bv-thumb); font-weight: 600; }
 
-/* ── Kill summary chips ──────────────────────────────── */
-.kt-kill-summary { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
-.kt-kill-chip {
-  font-size: 11px;
-  color: rgba(255,255,255,0.5);
-  background: rgba(255,107,107,0.08);
-  border: 1px solid rgba(255,107,107,0.15);
-  border-radius: 4px;
-  padding: 2px 7px;
-}
-.kt-kill-chip strong { color: #ff9090; }
-
-/* ── Kill list (round detail) ────────────────────────── */
-.kt-kill-list { display: flex; flex-direction: column; gap: 4px; }
-.kt-kill-row {
+.kt-kills { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.kt-kill {
   display: flex;
-  align-items: center;
-  gap: 7px;
-  background: rgba(255,255,255,0.03);
-  border-radius: 5px;
-  padding: 5px 8px;
-  border-left: 3px solid #009688;
-  font-size: 12px;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: var(--bv-thumb);
+  font-size: 13px;
+  line-height: 1.4;
 }
-.kt-kill-num { color: rgba(255,255,255,0.2); min-width: 16px; font-size: 10px; }
-.kt-kill-icon { font-size: 12px; flex-shrink: 0; }
-.kt-kill-text { flex: 1; line-height: 1.4; }
-.kt-kill-actor { color: #00e6d4; font-weight: 600; }
-.kt-kill-victim { color: #ff9090; }
-.kt-kill-verb { color: rgba(255,255,255,0.35); }
-.kt-kill-cause { color: rgba(255,255,255,0.22); font-size: 10px; }
-.kt-team-players { font-size: 10px; color: rgba(255,255,255,0.35); margin-left: 4px; }
+.kt-kill-actor { color: var(--bv-link); }
+.kt-kill-victim { color: var(--bv-danger); }
+.kt-kill-assist { color: var(--bv-gold); font-size: 12px; }
+.kt-kill-cause { color: var(--bv-muted); font-size: 12px; }
+.kt-kill-cause::before { content: "· "; }
+.kt-kill--death { color: var(--bv-muted); }
 
-/* ── Kill feed overlay ───────────────────────────────── */
+/* Kill feed */
 #bonkKillFeed {
   position: fixed;
   top: 60px;
   right: 16px;
-  width: 280px;
+  width: 300px;
   z-index: 2147483646;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 5px;
   pointer-events: none;
-  font-family: "Jost", system-ui, sans-serif;
 }
 .kt-feed-row {
   display: flex;
   align-items: center;
   gap: 6px;
+  max-width: 300px;
   padding: 5px 10px;
-  border-radius: 6px;
-  background: hsla(214, 35%, 12%, 0.88);
-  border-left: 3px solid #009688;
-  box-shadow: 0 2px 12px rgba(0,0,0,0.4);
-  max-width: 280px;
+  border-radius: 9px;
+  background: var(--bv-card);
+  border-left: 3px solid var(--bv-outline);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
   animation: ktFeedIn 0.18s ease forwards;
   transition: opacity 0.35s ease, transform 0.35s ease;
 }
+.kt-feed-row--kill { border-left-color: var(--bv-link); }
+.kt-feed-row--death { border-left-color: var(--bv-control-border); color: var(--bv-muted); }
+.kt-feed-row--assist { border-left-color: var(--bv-gold); color: var(--bv-gold); margin-top: -2px; }
+.kt-feed-row--assist .kt-feed-text { white-space: normal; }
 .kt-feed-row.kt-feed-out { opacity: 0; transform: translateX(12px); }
 @keyframes ktFeedIn {
   from { opacity: 0; transform: translateX(12px); }
-  to   { opacity: 1; transform: translateX(0); }
+  to { opacity: 1; transform: translateX(0); }
 }
-.kt-feed-icon { font-size: 13px; }
-.kt-feed-text { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kt-feed-text { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (prefers-reduced-motion: reduce) {
+  .kt-feed-row { animation: none; transition: none; }
+}
 `;
+
+  // ── Main UI attachment ────────────────────────────────────────────────────
+  function attachKillTrackerUI() {
+    if (window.top !== window) return;
+    if (document.getElementById('bonkKillTrackerPanel')) return;
+
+    const style = document.createElement('style');
+    style.textContent = CSS;
     document.head.appendChild(style);
 
     const panel = document.createElement('div');
     panel.id = 'bonkKillTrackerPanel';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'Bonkverse Kill Tracker');
     panel.innerHTML = `
       <div id="ktHeader">
-        <span class="kt-title">⚔ Bonkverse <span class="kt-hint">K to toggle</span></span>
+        <span class="kt-title">Kill Tracker<span class="kt-hint">K to toggle</span></span>
         <div class="kt-header-btns">
-          <button class="kt-btn" id="ktReset">Reset</button>
-          <button class="kt-btn" id="ktMin">–</button>
+          <button type="button" class="kt-btn" id="ktReset" title="Reset this game's counts">Reset</button>
+          <button type="button" class="kt-btn" id="ktMin" aria-label="Minimize">–</button>
         </div>
       </div>
-      <div class="kt-tabs">
-        <div class="kt-tab active" data-tab="live">Live</div>
-        <div class="kt-tab" data-tab="history">Session</div>
+      <div class="kt-tabs" role="tablist">
+        <button type="button" class="kt-tab active" role="tab" data-tab="live">Live</button>
+        <button type="button" class="kt-tab" role="tab" data-tab="history">History</button>
       </div>
       <div id="ktBody">
         <div id="ktLiveContent"></div>
-        <div id="ktHistoryContent" style="display:none;"></div>
+        <div id="ktHistoryContent" hidden></div>
       </div>
     `;
 
     const feed = document.createElement('div');
     feed.id = 'bonkKillFeed';
+    feed.setAttribute('aria-live', 'polite');
     document.body.appendChild(panel);
     document.body.appendChild(feed);
 
-    // ── Tab switching ─────────────────────────────────────────────────────
+    // Tabs
     let activeTab = 'live';
-    panel.querySelectorAll('.kt-tab').forEach(tab => {
+    panel.querySelectorAll('.kt-tab').forEach((tab) => {
       tab.addEventListener('click', () => {
         activeTab = tab.dataset.tab;
-        panel.querySelectorAll('.kt-tab').forEach(t => t.classList.remove('active'));
-        tab.classList.add('active');
-        document.getElementById('ktLiveContent').style.display  = activeTab === 'live'    ? '' : 'none';
-        document.getElementById('ktHistoryContent').style.display = activeTab === 'history' ? '' : 'none';
-        if (activeTab === 'live')    renderLiveTab();
-        if (activeTab === 'history') { _historyView = null; renderHistoryTab(); }
+        panel.querySelectorAll('.kt-tab').forEach((t) => t.classList.toggle('active', t === tab));
+        document.getElementById('ktLiveContent').hidden = activeTab !== 'live';
+        document.getElementById('ktHistoryContent').hidden = activeTab !== 'history';
+        if (activeTab === 'live') renderLiveTab();
+        else { historyView = null; renderHistoryTab(); }
       });
     });
 
-    // ── Controls ──────────────────────────────────────────────────────────
+    // Controls
     document.getElementById('ktReset').addEventListener('click', () => {
-      const tracker = getTracker();
-      if (tracker) tracker.reset();
+      getTracker()?.reset();
       renderLiveTab();
     });
-
     document.getElementById('ktMin').addEventListener('click', () => {
       const body = document.getElementById('ktBody');
       const tabs = panel.querySelector('.kt-tabs');
-      const btn  = document.getElementById('ktMin');
-      const hidden = body.style.display === 'none';
-      body.style.display = hidden ? '' : 'none';
-      tabs.style.display = hidden ? '' : 'none';
-      btn.textContent = hidden ? '–' : '+';
+      const btn = document.getElementById('ktMin');
+      const show = body.style.display === 'none';
+      body.style.display = show ? '' : 'none';
+      tabs.style.display = show ? '' : 'none';
+      btn.textContent = show ? '–' : '+';
+      btn.setAttribute('aria-label', show ? 'Minimize' : 'Expand');
     });
 
-    // ── Drag ─────────────────────────────────────────────────────────────
+    // Drag
     let dragging = false, ox = 0, oy = 0;
-    document.getElementById('ktHeader').addEventListener('mousedown', e => {
-      if (e.target.tagName === 'BUTTON') return;
+    document.getElementById('ktHeader').addEventListener('mousedown', (e) => {
+      if (e.target.closest('button')) return;
       dragging = true;
       panel.style.transform = 'none';
       panel.style.left = panel.getBoundingClientRect().left + 'px';
       ox = e.clientX - panel.offsetLeft;
       oy = e.clientY - panel.offsetTop;
     });
-    document.addEventListener('mousemove', e => {
-      if (dragging) {
-        panel.style.left = (e.clientX - ox) + 'px';
-        panel.style.top  = (e.clientY - oy) + 'px';
-      }
+    document.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      panel.style.left = (e.clientX - ox) + 'px';
+      panel.style.top = (e.clientY - oy) + 'px';
     });
     document.addEventListener('mouseup', () => { dragging = false; });
 
-    // ── Keyboard toggle ───────────────────────────────────────────────────
+    // K toggles the panel (not while typing).
     function handleK(e) {
       if (e.key.toLowerCase() !== 'k') return;
       const active = e.target.ownerDocument.activeElement;
@@ -870,18 +801,27 @@
       if (!visible) { if (activeTab === 'live') renderLiveTab(); else renderHistoryTab(); }
     }
     document.addEventListener('keydown', handleK, true);
-
-    function attachIframeListener() {
+    (function attachIframeListener() {
       const iframe = document.getElementById('maingameframe');
       if (!iframe) { setTimeout(attachIframeListener, 500); return; }
-      function tryAttach() { try { iframe.contentDocument.addEventListener('keydown', handleK, true); } catch (_) {} }
+      const tryAttach = () => { try { iframe.contentDocument.addEventListener('keydown', handleK, true); } catch (_) {} };
       iframe.addEventListener('load', tryAttach);
       tryAttach();
-    }
-    attachIframeListener();
+    })();
 
-    // ── Polling ───────────────────────────────────────────────────────────
-    setInterval(() => { if (panel.style.display === 'block' && activeTab === 'live')    renderLiveTab();    }, 500);
+    // Save finished games (events come from the game frame over the bridge).
+    const bv = window.bonkverse;
+    if (bv) {
+      for (const ev of ['matchEnd', 'gameSessionEnd', 'gameStart']) {
+        bv.on(ev, () => setTimeout(() => {
+          saveFinished().then(() => { if (activeTab === 'history') renderHistoryTab(); });
+        }, 0));
+      }
+    }
+    loadSaved().then(() => { if (activeTab === 'history') renderHistoryTab(); });
+
+    // Polling
+    setInterval(() => { if (panel.style.display === 'block' && activeTab === 'live') renderLiveTab(); }, 500);
     setInterval(() => { if (panel.style.display === 'block' && activeTab === 'history') renderHistoryTab(); }, 1000);
     setInterval(() => {
       const kt = getTracker();
@@ -889,7 +829,6 @@
       while (kt.pendingFeedEvents.length > 0) showFeedEntry(kt.pendingFeedEvents.shift());
     }, 50);
 
-    // Initial render
     renderLiveTab();
   }
 
