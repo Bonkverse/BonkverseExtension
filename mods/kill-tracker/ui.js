@@ -265,8 +265,10 @@
 
   function gameRowHTML(g, label) {
     const kills = History.totalKills(g);
+    const assists = History.totalAssists(g);
     const scores = g.finalScores.map((s) => `${esc(s.name)}: ${s.score}`).join(' · ');
-    const meta = [modeName(g.mode), plural(g.rounds.length, 'round'), plural(kills, 'kill')].filter(Boolean).join(' · ');
+    const meta = [modeName(g.mode), plural(g.rounds.length, 'round'), plural(kills, 'kill'), assists ? plural(assists, 'assist') : '']
+      .filter(Boolean).join(' · ');
     return `
       <button type="button" class="kt-row" data-game="${esc(g.id)}">
         <span class="kt-row-top"><span class="kt-row-label">${esc(label)}</span>${gameStatusHTML(g)}</span>
@@ -347,9 +349,7 @@
 
   function renderRoundList(container, g) {
     if (!g) return;
-    const killers = {};
-    for (const r of g.rounds) for (const k of r.kills) if (k.killerName) killers[k.killerName] = (killers[k.killerName] || 0) + 1;
-    const topKillers = Object.entries(killers).sort((a, b) => b[1] - a[1]);
+    const stats = History.playerStats(g);
 
     let html = breadcrumb([{ label: 'All games', back: 'games' }, { label: gameTitle(g) }]);
     if (g.winnerName) {
@@ -359,17 +359,26 @@
     if (g.finalScores.length) {
       html += `<div class="kt-chips">${g.finalScores.map((s) => `<span class="kt-chip">${nameHTML(s.name)} <strong>${s.score}</strong></span>`).join('')}</div>`;
     }
-    if (topKillers.length) {
-      html += `<div class="kt-chips">${topKillers.map(([n, k]) => `<span class="kt-chip">⚔️ ${esc(n)} <strong>${k}</strong></span>`).join('')}</div>`;
+    if (stats.length) {
+      html += `
+        <table class="kt-table kt-table--game">
+          <thead><tr><th class="kt-th-player">Player</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th></tr></thead>
+          <tbody>${stats.map((p) => `<tr>
+            <td class="kt-td-player">${esc(p.name)}</td>
+            <td class="kt-td-k">${p.kills}</td>
+            <td class="kt-td-d">${p.deaths}</td>
+            <td class="kt-td-a">${p.assists}</td>
+          </tr>`).join('')}</tbody>
+        </table>`;
     }
 
     html += '<div class="kt-list">';
     g.rounds.forEach((r, i) => {
-      const kills = r.kills.filter((k) => k.killerName).length;
+      const { kills, assists } = History.countRound(r);
       html += `
         <button type="button" class="kt-row" data-round="${i}">
           <span class="kt-row-top"><span class="kt-row-label">Round ${r.roundNumber}</span>${roundStatusHTML(r)}</span>
-          <span class="kt-row-bottom"><span class="kt-muted">${plural(kills, 'kill')}</span></span>
+          <span class="kt-row-bottom"><span class="kt-muted">${plural(kills, 'kill')}${assists ? ' · ' + plural(assists, 'assist') : ''}</span></span>
           <span class="kt-chevron" aria-hidden="true">›</span>
         </button>`;
     });
@@ -587,7 +596,8 @@
 .kt-td-player { text-align: left !important; }
 .kt-td-k { font-weight: 700; color: var(--bv-link); }
 .kt-td-d { font-weight: 700; color: var(--bv-danger); }
-.kt-td-a { font-weight: 700; }
+.kt-td-a { font-weight: 700; color: var(--bv-gold); }
+.kt-table--game { margin-bottom: 12px; }
 .kt-td-kd { color: var(--bv-muted); font-size: 13px; }
 
 /* History: lists */

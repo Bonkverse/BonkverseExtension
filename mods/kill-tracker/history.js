@@ -81,9 +81,45 @@
     return list.length > max ? list.slice(list.length - max) : list;
   }
 
-  function totalKills(g) {
-    return g.rounds.reduce((s, r) => s + r.kills.filter((k) => k.killerName).length, 0);
+  function countRound(r) {
+    let kills = 0, assists = 0;
+    for (const k of r.kills) {
+      if (!k.killerName) continue;
+      kills++;
+      assists += (k.assisterNames || []).length;
+    }
+    return { kills, assists };
   }
 
-  return { STORAGE_KEY, MAX_GAMES, VERSION, isFinished, roundState, snapshotGame, mergeHistory, totalKills };
+  function totalKills(g) {
+    return g.rounds.reduce((s, r) => s + countRound(r).kills, 0);
+  }
+
+  function totalAssists(g) {
+    return g.rounds.reduce((s, r) => s + countRound(r).assists, 0);
+  }
+
+  /** Kills, deaths and assists per player in a saved game, best first. */
+  function playerStats(g) {
+    const by = new Map();
+    const row = (name) => {
+      if (!by.has(name)) by.set(name, { name, kills: 0, deaths: 0, assists: 0 });
+      return by.get(name);
+    };
+    for (const r of g.rounds) {
+      for (const k of r.kills) {
+        if (k.victimName) row(k.victimName).deaths++;
+        if (!k.killerName) continue;
+        row(k.killerName).kills++;
+        for (const a of k.assisterNames || []) row(a).assists++;
+      }
+    }
+    return [...by.values()].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.assists - a.assists || a.name.localeCompare(b.name));
+  }
+
+  return {
+    STORAGE_KEY, MAX_GAMES, VERSION,
+    isFinished, roundState, snapshotGame, mergeHistory,
+    countRound, totalKills, totalAssists, playerStats,
+  };
 });

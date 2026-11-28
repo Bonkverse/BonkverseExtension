@@ -109,3 +109,15 @@ test("without the bridge, the store gives up instead of hanging", async () => {
   vm.runInContext("void 0", win);
   assert.equal(await win.bonkverse.store.get("killTracker.history"), undefined);
 });
+
+test("game totals and per-player K/D/A include assists", () => {
+  const snap = H.snapshotGame(trackerGame(), kt);
+  assert.equal(H.totalKills(snap), 1);
+  assert.equal(H.totalAssists(snap), 1);
+  assert.deepEqual(H.countRound(snap.rounds[0]), { kills: 1, assists: 1 });
+  assert.deepEqual(JSON.parse(JSON.stringify(H.playerStats(snap))), [
+    { name: "Ana", kills: 1, deaths: 0, assists: 0 },
+    { name: "Cy", kills: 0, deaths: 1, assists: 1 },
+    { name: "Ben", kills: 0, deaths: 1, assists: 0 },
+  ]);
+});
