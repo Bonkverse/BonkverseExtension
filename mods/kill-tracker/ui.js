@@ -93,10 +93,10 @@
     const kt = getTracker();
     const session = [];
     if (kt?.session && History) {
-      for (const g of kt.session.games) {
-        if (!g.rounds.length && !History.isFinished(g)) continue; // nothing to show yet
-        session.push({ ...History.snapshotGame(g, kt, kt._currentGame === g), session: true });
-      }
+      kt.session.games.forEach((g, i) => {
+        if (!g.rounds.length && !History.isFinished(g)) return; // nothing to show yet
+        session.push({ ...History.snapshotGame(g, kt, kt._currentGame === g), session: true, label: `Game ${i + 1}` });
+      });
     }
     const inSession = new Set(session.map((g) => g.id));
     const earlier = savedGames.filter((g) => !inSession.has(g.id));
@@ -293,7 +293,7 @@
 
     html += '<div class="kt-section-label">This session</div>';
     if (session.length) {
-      html += '<div class="kt-list">' + session.map((g, i) => gameRowHTML(g, `Game ${session.length - i}`)).join('') + '</div>';
+      html += '<div class="kt-list">' + session.map((g) => gameRowHTML(g, g.label)).join('') + '</div>';
     } else {
       html += '<div class="kt-empty">No games yet this session.</div>';
     }
@@ -342,7 +342,7 @@
   }
 
   function gameTitle(g) {
-    return g.session ? 'This game' : (timeAgo(g.endedAt || g.startedAt) || 'Earlier game');
+    return g.session ? g.label : (timeAgo(g.endedAt || g.startedAt) || 'Earlier game');
   }
 
   function renderRoundList(container, g) {
@@ -439,7 +439,11 @@
   font-family: "Jost", system-ui, sans-serif;
   font-feature-settings: "ss01" 1;
   color: var(--bv-text);
+  text-align: left;
+  line-height: 1.35;
+  letter-spacing: normal;
 }
+#bonkKillTrackerPanel *, #bonkKillFeed * { box-sizing: border-box; }
 
 /* Panel */
 #bonkKillTrackerPanel {
@@ -657,7 +661,9 @@
 }
 .kt-kill-actor { color: var(--bv-link); }
 .kt-kill-victim { color: var(--bv-danger); }
-.kt-kill-assist, .kt-kill-cause { color: var(--bv-muted); font-size: 12px; }
+.kt-kill-assist { color: var(--bv-gold); font-size: 12px; }
+.kt-kill-cause { color: var(--bv-muted); font-size: 12px; }
+.kt-kill-cause::before { content: "· "; }
 .kt-kill--death { color: var(--bv-muted); }
 
 /* Kill feed */
@@ -689,6 +695,7 @@
 .kt-feed-row--kill { border-left-color: var(--bv-link); }
 .kt-feed-row--death { border-left-color: var(--bv-control-border); color: var(--bv-muted); }
 .kt-feed-row--assist { border-left-color: var(--bv-gold); color: var(--bv-gold); margin-top: -2px; }
+.kt-feed-row--assist .kt-feed-text { white-space: normal; }
 .kt-feed-row.kt-feed-out { opacity: 0; transform: translateX(12px); }
 @keyframes ktFeedIn {
   from { opacity: 0; transform: translateX(12px); }
