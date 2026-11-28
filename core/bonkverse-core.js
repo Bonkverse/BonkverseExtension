@@ -13,18 +13,24 @@
  *
  * Events emitted by game-hooks.js:
  *
- *   kill              { victim, victimName, killer, killerName, deathType, cause }
- *   selfKill          { victim, victimName, ... }
- *   death             { victim, victimName, ... }
+ * Game events come from CONFIRMED steps only (core/confirmed-steps.js,
+ * core/game-detector.js), so each one happens exactly once:
+ *
+ *   kill              { step, victim, victimName, killer, killerName,
+ *                       assisters, assisterNames, via, deathType, cause }
+ *   death             { step, victim, victimName, killer: null, ... }
  *   killFeedEvent     { icon, msg, color, raw }
  *   killTrackerReset  {}
  *
- *   roundStart        { round, scores }
- *   roundEnd          { round, winnerId, winnerName, scores }
- *   matchEnd          { winnerId, winnerName, scores }
+ *   roundStart        { round, step, scores, mode: { mode, builtIn, reason } }
+ *   roundEnd          { round, step, winnerId, winnerName, scores }
+ *   matchEnd          { winnerId, winnerName, scores, gameNumber }
  *
- *   gameStart         {}   (go() was called — full reset)
- *   joinedMidGame     {}   (goInProgress() was called)
+ *   gameStart         { step, joinedMidGame, mode }   (go()/goInProgress())
+ *   joinedMidGame     { step }
+ *   gameSessionEnd    { gameNumber }   (left the game)
+ *   confirmedStep     { step, inputs, state, settings }   (game frame only)
+ *   lateCorrection    { step, confirmed }   (a late input changed a confirmed step)
  *
  *   lobbySettingsUpdate  { settings }
  *   networkEngineCreated { engine }        (game frame only; not cloneable)
