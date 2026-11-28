@@ -50,6 +50,7 @@
         "core/bonkverse-core.js",
         "core/confirmed-steps.js",
         "core/game-detector.js",
+        "core/debug-frame.js",
         "core/game-hooks.js",
         "boot.js"
       ],
@@ -66,6 +67,7 @@
         "mods/kill-tracker/history.js",
         "mods/kill-tracker/ui.js",
         "mods/kill-tracker/mod.js",
+        "mods/debug-overlay/ui.js",
         "mods/tournament/state.js",
         "mods/tournament/bracket.js",
         "mods/tournament/ui.js",

@@ -762,6 +762,7 @@
       <div id="ktHeader">
         <span class="kt-title">Kill Tracker<span class="kt-hint">K to toggle</span></span>
         <div class="kt-header-btns">
+          <button type="button" class="kt-btn" id="ktDebug" title="Debug overlay (\` key)">Debug</button>
           <button type="button" class="kt-btn" id="ktReset" title="Reset this game's counts">Reset</button>
           <button type="button" class="kt-btn" id="ktMin" aria-label="Minimize">–</button>
         </div>
@@ -796,6 +797,9 @@
     });
 
     // Controls
+    document.getElementById('ktDebug').addEventListener('click', () => {
+      window.BonkverseDebugOverlay?.toggle();
+    });
     document.getElementById('ktReset').addEventListener('click', () => {
       getTracker()?.reset();
       renderLiveTab();
