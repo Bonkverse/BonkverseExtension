@@ -62,7 +62,13 @@
           killerName: k.killer != null ? k.killerName : null,
           victimName: k.victimName,
           assisterNames: (k.assisterNames || []).slice(),
+          deflectorNames: (k.deflectorNames || []).slice(),
           cause: k.cause || null,
+        })),
+        blocks: (r.blocks || []).map((b) => ({
+          blockerName: b.blockerName,
+          shooterName: b.shooterName,
+          targetName: b.targetName,
         })),
       })),
     };
@@ -88,7 +94,7 @@
       kills++;
       assists += (k.assisterNames || []).length;
     }
-    return { kills, assists };
+    return { kills, assists, blocks: (r.blocks || []).length };
   }
 
   function totalKills(g) {
@@ -99,11 +105,15 @@
     return g.rounds.reduce((s, r) => s + countRound(r).assists, 0);
   }
 
+  function totalBlocks(g) {
+    return g.rounds.reduce((s, r) => s + countRound(r).blocks, 0);
+  }
+
   /** Kills, deaths and assists per player in a saved game, best first. */
   function playerStats(g) {
     const by = new Map();
     const row = (name) => {
-      if (!by.has(name)) by.set(name, { name, kills: 0, deaths: 0, assists: 0 });
+      if (!by.has(name)) by.set(name, { name, kills: 0, deaths: 0, assists: 0, blocks: 0 });
       return by.get(name);
     };
     for (const r of g.rounds) {
@@ -113,6 +123,7 @@
         row(k.killerName).kills++;
         for (const a of k.assisterNames || []) row(a).assists++;
       }
+      for (const b of r.blocks || []) if (b.blockerName) row(b.blockerName).blocks++;
     }
     return [...by.values()].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.assists - a.assists || a.name.localeCompare(b.name));
   }
@@ -120,6 +131,6 @@
   return {
     STORAGE_KEY, MAX_GAMES, VERSION,
     isFinished, roundState, snapshotGame, mergeHistory,
-    countRound, totalKills, totalAssists, playerStats,
+    countRound, totalKills, totalAssists, totalBlocks, playerStats,
   };
 });
