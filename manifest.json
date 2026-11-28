@@ -9,7 +9,7 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "permissions": ["declarativeNetRequestWithHostAccess"],
+  "permissions": ["declarativeNetRequestWithHostAccess", "storage"],
   "host_permissions": ["https://bonk.io/*"],
   "background": {
     "service_worker": "background.js"
@@ -39,6 +39,12 @@
       "all_frames": true
     },
     {
+      "matches": ["https://bonk.io/*"],
+      "exclude_matches": ["https://bonk.io/gameframe-release.html*"],
+      "js": ["core/storage-bridge.js"],
+      "run_at": "document_start"
+    },
+    {
       "matches": ["https://bonk.io/gameframe-release.html*"],
       "js": [
         "core/bonkverse-core.js",
@@ -57,6 +63,7 @@
       "js": [
         "core/bonkverse-core.js",
         "core/mod-loader.js",
+        "mods/kill-tracker/history.js",
         "mods/kill-tracker/ui.js",
         "mods/kill-tracker/mod.js",
         "mods/tournament/state.js",

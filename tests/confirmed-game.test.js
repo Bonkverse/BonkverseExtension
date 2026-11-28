@@ -172,3 +172,18 @@ test("a finished match isn't marked abandoned when you leave", () => {
   assert.equal(game.winnerName, "Ana");
   assert.equal(game.abandoned, false);
 });
+
+test("a finished game snapshots cleanly for saved history", () => {
+  const H = require("../mods/kill-tracker/history.js");
+  const g = playedGame();
+  g.win.__script = { 45: { bumps: [[2, 1]] }, 50: { bumps: [[0, 1]], deaths: [1] }, 100: { endRound: 0 } };
+  g.run(0, 250);
+  const kt = g.win.top.bonkKillTracker;
+  const game = kt.session.games[0];
+  assert.ok(game.id && game.startedAt && game.endedAt);
+  assert.equal(H.isFinished(game), true);
+  const snap = JSON.parse(JSON.stringify(H.snapshotGame(game, kt)));
+  assert.equal(snap.winnerName, "Ana");
+  assert.deepEqual(snap.rounds[0].kills[0], { killerName: "Ana", victimName: "Ben", assisterNames: ["Cy"], cause: "out of bounds" });
+  assert.deepEqual(snap.finalScores, [{ name: "Ana", score: 1 }]);
+});

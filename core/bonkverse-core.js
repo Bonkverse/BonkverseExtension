@@ -153,6 +153,52 @@
       }
     },
 
+    // ── Storage (main page) ───────────────────────────────────────────────
+    // Asks core/storage-bridge.js (isolated world), which holds the
+    // extension storage. Only keys that bridge allows; resolves undefined /
+    // false if the bridge isn't there (tests, or a page without it).
+    store: {
+      _pending: new Map(),
+      _listening: false,
+      _request(op, key, value) {
+        const self = this;
+        if (!self._listening) {
+          self._listening = true;
+          window.addEventListener('message', (e) => {
+            if (e.origin !== location.origin) return;
+            const d = e.data;
+            if (!d || d.channel !== 'bonkverse:storage-reply') return;
+            const done = self._pending.get(d.id);
+            if (!done) return;
+            self._pending.delete(d.id);
+            done(d);
+          });
+        }
+        return new Promise((resolve) => {
+          const id = 'bv' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+          const timer = setTimeout(() => {
+            self._pending.delete(id);
+            resolve({ ok: false, error: 'timeout' });
+          }, 3000);
+          self._pending.set(id, (d) => {
+            clearTimeout(timer);
+            resolve(d);
+          });
+          window.postMessage({ channel: 'bonkverse:storage', id, op, key, value }, location.origin);
+        });
+      },
+      async get(key) {
+        const r = await this._request('get', key);
+        return r.ok ? r.value : undefined;
+      },
+      async set(key, value) {
+        return (await this._request('set', key, value)).ok;
+      },
+      async remove(key) {
+        return (await this._request('remove', key)).ok;
+      },
+    },
+
     getKillTracker() {
       // Tracker lives on window.top so it's accessible from both contexts.
       return window.top.bonkKillTracker || null;

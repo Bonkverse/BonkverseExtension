@@ -75,7 +75,8 @@ test("firefox build uses background scripts and a gecko id", () => {
 test("only permissions in use are declared", () => {
   // Permissions are added in the phase that first uses them (RFC-0007 5.11).
   // Phase 1: the alpha2s.js redirect needs declarativeNetRequest.
-  assert.deepEqual(source.permissions, ["declarativeNetRequestWithHostAccess"]);
+  // Phase 2b: the Kill Tracker's saved history needs storage.
+  assert.deepEqual(source.permissions, ["declarativeNetRequestWithHostAccess", "storage"]);
 });
 
 test("firefox needs 128+ for MAIN-world content scripts", () => {
