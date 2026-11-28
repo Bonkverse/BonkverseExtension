@@ -24,8 +24,20 @@
     return `<span style="color:#ffd700;font-weight:700;">${trophy} ${esc(name)}</span>`;
   }
 
-  function roundWinnerLabel(r) {
-    if (!r?.winnerName) return '<span class="kt-list-status kt-list-status--draw">Draw</span>';
+  // A round's state: 'won', 'draw' (ended with no scorer), 'live' (still being
+  // played) or 'unfinished' (the game moved on or ended before it finished).
+  function roundState(r, g, kt) {
+    if (r.endStep != null) return r.winnerName ? 'won' : 'draw';
+    const isLastRound = g.rounds[g.rounds.length - 1] === r;
+    const isCurrentGame = kt?._currentGame === g;
+    return isLastRound && isCurrentGame && !g.abandoned ? 'live' : 'unfinished';
+  }
+
+  function roundWinnerLabel(r, g, kt) {
+    const state = roundState(r, g, kt);
+    if (state === 'live') return '<span class="kt-list-status kt-list-status--inprog">In progress</span>';
+    if (state === 'unfinished') return '<span class="kt-list-status kt-list-status--abandoned">Not finished</span>';
+    if (state === 'draw') return '<span class="kt-list-status kt-list-status--draw">Draw</span>';
     const name = r.winnerName;
     const color = teamColor(name);
     if (r.isTeamMode && r.winnerTeamPlayers?.length) {
@@ -197,8 +209,8 @@
     for (let i = games.length - 1; i >= 0; i--) {
       const g = games[i];
       const totalKills = g.rounds.reduce((s, r) => s + (r.kills?.length || 0), 0);
-      const isAbandoned = g.abandoned && !g.winnerId;
-      const isInProgress = !g.winnerId && !g.abandoned;
+      const isAbandoned = g.abandoned && g.winnerId == null;
+      const isInProgress = g.winnerId == null && !g.abandoned;
 
       const scoreEntries = Object.entries(g.finalScores || {});
       const scoreStr = scoreEntries.length
@@ -281,7 +293,7 @@
     html += '<div class="kt-divider"></div><div class="kt-list">';
     for (let i = 0; i < g.rounds.length; i++) {
       const r = g.rounds[i];
-      const winnerHTML = roundWinnerLabel(r);
+      const winnerHTML = roundWinnerLabel(r, g, kt);
       html += `
         <div class="kt-list-row kt-list-clickable" data-round="${i}">
           <div class="kt-list-row-top">
@@ -327,7 +339,10 @@
                 : '';
               return `<span style="color:${color};font-weight:700;">🥇 ${esc(r.winnerName)}</span> scored${teamStr}`;
             })()
-          : '<span style="color:#888">No scorer — draw</span>'}
+          : ({
+              live: '<span style="color:#888">In progress</span>',
+              unfinished: '<span style="color:#c07040">Not finished</span>',
+            }[roundState(r, g, kt)] || '<span style="color:#888">No scorer — draw</span>')}
       </div>`;
 
     if (!r.kills.length) {
