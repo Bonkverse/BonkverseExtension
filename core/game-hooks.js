@@ -341,6 +341,7 @@
         for (const ev of liveDetector.step(c)) {
           if (ev.type === 'kill' || ev.type === 'death') this._applyLiveDeath(ev);
           else if (ev.type === 'block') this._applyLiveBlock(ev);
+          else if (ev.type === 'clash') this._noteClash(ev);
           else this._applyRoundEvent(ev);
         }
       },
@@ -352,6 +353,7 @@
         for (const ev of gameDetector.step(c)) {
           if (ev.type === 'kill' || ev.type === 'death') this._applyConfirmedDeath(ev);
           else if (ev.type === 'block') this._applyConfirmedBlock(ev);
+          else if (ev.type === 'clash') continue;
           else this._applyRoundEvent(ev);
         }
         for (const [key, live] of this._liveBlocks) {
@@ -384,6 +386,17 @@
           this._currentGame.abandoned = true;
           this._currentGame.endedAt ??= Date.now();
         }
+      },
+
+      // ── Arrow clashes (shown in dev builds, to check detection) ────────
+      clashes: 0,
+      _noteClash(ev) {
+        this.clashes++;
+        const heading = (id, found) => (!found ? 'arrow not found' : id == null ? 'nobody' : this.getName(id));
+        const a = this.getName(ev.a), b = this.getName(ev.b);
+        bvLog('DEBUG', `arrow clash (step ${ev.step}): ${a}'s arrow #${ev.ia} → heading for ${heading(ev.aHeading, ev.found.a)}; ${b}'s arrow #${ev.ib} → heading for ${heading(ev.bHeading, ev.found.b)}`);
+        bonkverse.emit('arrowClash', { step: ev.step, a, b, aHeading: ev.aHeading != null ? this.getName(ev.aHeading) : null, bHeading: ev.bHeading != null ? this.getName(ev.bHeading) : null });
+        if (isDev()) this.pendingFeedEvents.push({ kind: 'clash', icon: '🏹', msg: `${a}'s arrow hit ${b}'s arrow`, raw: null });
       },
 
       // ── Blocks (your arrow stops an enemy arrow heading for your side) ──
@@ -797,6 +810,22 @@ if (window.__bonkversePostHook) {
     // team games, bumps when player collisions are off, and arrows hitting
     // their own shooter or a teammate. Arrow-on-arrow contacts are always on.
     let sideChannel = { bumps: [], arrowHits: [], arrowClashes: [] };
+
+    // Dev builds ("Bonkverse (dev)"): log every contact that involves an
+    // arrow, at most a few a second, to check what bonk reports.
+    // Read when needed: core/version.js (which sets it) starts at the same
+    // time as this script.
+    const isDev = () => document.documentElement?.dataset?.bonkverseDev === '1';
+    let _arrowLogBudget = 0;
+    let _arrowLogReset = 0;
+    function _debugArrowContact(a, b) {
+      const now = Date.now();
+      if (now - _arrowLogReset > 1000) { _arrowLogReset = now; _arrowLogBudget = 8; }
+      if (_arrowLogBudget-- <= 0) return;
+      const show = (u) => u.type === 'arrow' ? `arrow(#${u.arrayID} of ${tracker.getName(u.discID)})`
+        : u.type === 'disc' ? `disc(${tracker.getName(u.arrayID)})` : u.type;
+      bvLog('DEBUG', `contact: ${show(a)} ↔ ${show(b)}`);
+    }
     let _patchedListener = null;
 
     function _patchContactListener() {
@@ -822,6 +851,7 @@ if (window.__bonkversePostHook) {
             // arrayID is the arrow's index in the state this step started from.
             sideChannel.arrowClashes.push({ a: a.discID, b: b.discID, ia: a.arrayID, ib: b.arrayID });
           }
+          if ((a.type === 'arrow' || b.type === 'arrow') && isDev()) _debugArrowContact(a, b);
         } catch (_) {}
         return result;
       };
