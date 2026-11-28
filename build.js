@@ -1,156 +1,117 @@
 #!/usr/bin/env node
 /**
  * Bonkverse Extension Build Script
- * 
+ *
+ * manifest.json at the repo root is the single source of truth (it's also
+ * what you load with "Load unpacked" during development). This script copies
+ * it into per-browser builds and applies only the browser differences.
+ *
  * Usage:
- *   node build.js chrome    → builds dist/chrome/
- *   node build.js firefox   → builds dist/firefox/
- *   node build.js all       → builds both
+ *   node build.js chrome           → dist/chrome/   (release)
+ *   node build.js firefox          → dist/firefox/  (release)
+ *   node build.js all              → both
+ *   add --dev to keep dev-only mods (the Tournament prototype) and the
+ *   "(dev)" name suffix.
  */
 
 const fs = require("fs");
 const path = require("path");
 
-const TARGET = process.argv[2] || "all";
+const ROOT = __dirname;
 
-// ── Shared base (everything in manifest.json except background) ──────────────
-const base = {
-  manifest_version: 3,
-  name: "Bonkverse",
-  version: "1.0.0",
-  description: "Bonkverse extension for Bonk.io enhancements and stats tracking",
-  icons: {
-    16: "icons/icon16.png",
-    32: "icons/icon32.png",
-    48: "icons/icon48.png",
-    128: "icons/icon128.png",
-  },
-  permissions: ["storage", "scripting"],
-  host_permissions: ["https://bonk.io/*"],
-  action: {
-    default_popup: "popup.html",
-    default_icon: {
-      16: "icons/icon16.png",
-      32: "icons/icon32.png",
-    },
-  },
-  content_scripts: [
-    {
-      matches: ["https://bonk.io/*"],
-      js: ["content.js"],
-      run_at: "document_start",
-      all_frames: true,
-    },
-  ],
-  web_accessible_resources: [
-    {
-      resources: [
-        "core/*",
-        "mods/kill-tracker/*",
-        "mods/tournament/*",
-        "inject.js",
-      ],
-      matches: ["https://bonk.io/*"],
-    },
-  ],
-};
+// Mods that only ship in dev builds (RFC-0007: the Tournament prototype is
+// removed from release builds until the matchmaking/tournaments RFC).
+const DEV_ONLY_DIRS = ["mods/tournament"];
 
-// ── Browser-specific overrides ───────────────────────────────────────────────
-const targets = {
-  chrome: {
-    ...base,
-    background: {
-      service_worker: "background.js",
-    },
-  },
+// Files and folders copied into every build.
+const FILES = ["background.js", "content.js", "inject.js", "popup.html", "popup.js", "popup.css", "NOTICE"];
+const DIRS = ["icons", "core", "mods", "fonts"];
 
-  firefox: {
-    ...base,
-    background: {
-      scripts: ["background.js"],
-    },
-    browser_specific_settings: {
-      gecko: {
-        id: "bonkverse@bonkverse.io",
-        strict_min_version: "109.0",
-      },
-    },
-  },
-};
+function readSourceManifest() {
+  return JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
+}
 
-// ── File copy helpers ─────────────────────────────────────────────────────────
-function copyDir(src, dest) {
+/**
+ * Build the manifest for one target. Pure function so tests can call it.
+ * @param {object} source  the parsed root manifest.json
+ * @param {"chrome"|"firefox"} target
+ * @param {{dev?: boolean}} opts
+ */
+function buildManifest(source, target, opts = {}) {
+  const dev = Boolean(opts.dev);
+  const m = JSON.parse(JSON.stringify(source));
+
+  m.name = dev ? m.name : m.name.replace(/\s*\(dev\)\s*$/, "");
+
+  if (!dev) {
+    for (const war of m.web_accessible_resources || []) {
+      war.resources = war.resources.filter(
+        (r) => !DEV_ONLY_DIRS.some((d) => r === d || r.startsWith(d + "/")),
+      );
+    }
+  }
+
+  if (target === "firefox") {
+    m.background = { scripts: [m.background.service_worker] };
+    m.browser_specific_settings = {
+      gecko: { id: "bonkverse@bonkverse.io", strict_min_version: "109.0" },
+    };
+  } else if (target !== "chrome") {
+    throw new Error(`Unknown target: ${target}`);
+  }
+  return m;
+}
+
+function copyDir(src, dest, skip) {
   if (!fs.existsSync(src)) return;
   fs.mkdirSync(dest, { recursive: true });
   for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    if (entry.name === ".DS_Store") continue;
     const srcPath = path.join(src, entry.name);
+    const rel = path.relative(ROOT, srcPath).split(path.sep).join("/");
+    if (skip(rel)) continue;
     const destPath = path.join(dest, entry.name);
-    if (entry.isDirectory()) {
-      copyDir(srcPath, destPath);
-    } else {
-      fs.copyFileSync(srcPath, destPath);
-    }
+    if (entry.isDirectory()) copyDir(srcPath, destPath, skip);
+    else fs.copyFileSync(srcPath, destPath);
   }
 }
 
-function copyFile(src, dest) {
-  if (!fs.existsSync(src)) {
-    console.warn(`  ⚠  Skipping missing file: ${src}`);
-    return;
-  }
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.copyFileSync(src, dest);
-}
+function build(target, opts = {}) {
+  const manifest = buildManifest(readSourceManifest(), target, opts);
+  const outDir = path.join(ROOT, "dist", target);
+  console.log(`\nBuilding ${target}${opts.dev ? " (dev)" : ""} v${manifest.version} → dist/${target}/`);
 
-// ── Build a single target ─────────────────────────────────────────────────────
-function build(targetName) {
-  const manifest = targets[targetName];
-  if (!manifest) {
-    console.error(`Unknown target: ${targetName}. Use chrome, firefox, or all.`);
-    process.exit(1);
-  }
-
-  const outDir = path.join("dist", targetName);
-  console.log(`\nBuilding ${targetName} → ${outDir}/`);
-
-  // Clean output dir
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2));
 
-  // Write manifest
-  fs.writeFileSync(
-    path.join(outDir, "manifest.json"),
-    JSON.stringify(manifest, null, 2)
-  );
-  console.log("  ✓  manifest.json");
-
-  // Copy source files
-  const filesToCopy = [
-    "background.js",
-    "content.js",
-    "inject.js",
-    "popup.html",
-    "popup.js",
-    "popup.css",
-  ];
-  for (const f of filesToCopy) {
-    copyFile(f, path.join(outDir, f));
-    console.log(`  ✓  ${f}`);
+  for (const f of FILES) {
+    const src = path.join(ROOT, f);
+    if (!fs.existsSync(src)) {
+      console.warn(`  ⚠  Skipping missing file: ${f}`);
+      continue;
+    }
+    fs.copyFileSync(src, path.join(outDir, f));
   }
 
-  // Copy directories
-  for (const dir of ["icons", "core", "mods"]) {
-    copyDir(dir, path.join(outDir, dir));
-    console.log(`  ✓  ${dir}/`);
+  const skip = (rel) => !opts.dev && DEV_ONLY_DIRS.some((d) => rel === d || rel.startsWith(d + "/"));
+  for (const d of DIRS) copyDir(path.join(ROOT, d), path.join(outDir, d), skip);
+
+  // Firefox serves extension files from moz-extension://, not chrome-extension://.
+  if (target === "firefox") {
+    const css = path.join(outDir, "fonts", "jost.css");
+    fs.writeFileSync(css, fs.readFileSync(css, "utf8").replaceAll("chrome-extension://", "moz-extension://"));
   }
 
-  console.log(`  ✅ ${targetName} build complete`);
+  console.log(`  ✅ ${target} build complete`);
 }
 
-// ── Entry point ───────────────────────────────────────────────────────────────
-if (TARGET === "all") {
-  build("chrome");
-  build("firefox");
-} else {
-  build(TARGET);
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  const dev = args.includes("--dev");
+  const target = args.find((a) => !a.startsWith("--")) || "all";
+  const targets = target === "all" ? ["chrome", "firefox"] : [target];
+  for (const t of targets) build(t, { dev });
 }
+
+module.exports = { buildManifest, DEV_ONLY_DIRS };

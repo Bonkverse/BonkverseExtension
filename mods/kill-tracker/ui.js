@@ -377,7 +377,7 @@
   left: 50%;
   transform: translateX(-50%);
   width: 480px;
-  font-family: "Oxanium", sans-serif;
+  font-family: "Jost", system-ui, sans-serif;
   background: hsla(214, 35%, 13%, 0.97);
   border: 2px solid #00b8a9;
   border-radius: 12px;
@@ -420,7 +420,7 @@
   border-radius: 5px;
   color: #7ecfc8;
   padding: 3px 9px;
-  font-family: "Oxanium", sans-serif;
+  font-family: "Jost", system-ui, sans-serif;
   font-size: 11px;
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
@@ -742,7 +742,7 @@
   align-items: flex-end;
   gap: 5px;
   pointer-events: none;
-  font-family: "Oxanium", sans-serif;
+  font-family: "Jost", system-ui, sans-serif;
 }
 .kt-feed-row {
   display: flex;

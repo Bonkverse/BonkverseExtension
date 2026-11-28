@@ -12,7 +12,7 @@
       popup.style.color = "white";
       popup.style.padding = "12px 18px";
       popup.style.borderRadius = "8px";
-      popup.style.fontFamily = "Oxanium, Arial";
+      popup.style.fontFamily = "Jost, system-ui, sans-serif";
       popup.style.zIndex = "999999";
       popup.style.boxShadow = "0 8px 30px rgba(0,0,0,0.4)";
       popup.style.border = "2px solid #009688";

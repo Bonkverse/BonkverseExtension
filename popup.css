@@ -1,7 +1,14 @@
+@font-face {
+  font-family: "Jost";
+  font-style: normal;
+  font-weight: 100 900;
+  src: url("fonts/jost-latin-wght-normal.woff2") format("woff2-variations");
+}
+
 body {
   width: 220px;
   padding: 15px;
-  font-family: Arial, sans-serif;
+  font-family: "Jost", system-ui, sans-serif;
   background: #1a2733;
   color: white;
   text-align: center;
