@@ -40,7 +40,13 @@
     },
     {
       "matches": ["https://bonk.io/gameframe-release.html*"],
-      "js": ["core/bonkverse-core.js", "core/game-hooks.js", "boot.js"],
+      "js": [
+        "core/bonkverse-core.js",
+        "core/confirmed-steps.js",
+        "core/game-detector.js",
+        "core/game-hooks.js",
+        "boot.js"
+      ],
       "run_at": "document_start",
       "all_frames": true,
       "world": "MAIN"
