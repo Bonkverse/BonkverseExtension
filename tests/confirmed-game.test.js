@@ -224,9 +224,11 @@ test("debug frames are sent only while the overlay is on", () => {
   assert.equal(frames.length, 0);
   g.win.top.bonkKillTracker.debug.enabled = true;
   g.run(30, 60);
-  assert.ok(frames.length >= 9 && frames.length <= 11, `about 10 frames a second, got ${frames.length}`);
+  assert.equal(frames.length, 30, "one frame per step");
   const f = frames.at(-1);
   assert.equal(f.players.length, 3);
   assert.equal(f.players[0].name, "Ana");
+  assert.equal(f.localId, 0);
+  assert.equal(f.blockRange, 6);
   assert.ok(g.win.top.messages.some((m) => m.data.event === "debugFrame"), "frames reach the main page");
 });

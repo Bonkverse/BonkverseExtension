@@ -335,8 +335,9 @@
       },
 
       // ── Debug overlay (mods/debug-overlay): off unless turned on ───────
-      // The main page sets debug.enabled; a frame goes out every 3 steps.
-      debug: { enabled: false, every: 3 },
+      // The main page sets debug.enabled; a frame goes out every step (30 a
+      // second) so the block-range ring follows the player smoothly.
+      debug: { enabled: false, every: 1 },
       _debugTick(c) {
         if (!this.debug.enabled || !debugFrames) return;
         if (c.step % this.debug.every !== 0) {
@@ -347,6 +348,8 @@
         const frame = debugFrames.build(c, (id) => this.getName(id), this._currentRound?.startStep ?? null);
         frame.mode = this._currentGame?.mode?.mode ?? null;
         frame.round = this.roundNumber;
+        frame.localId = this.localId ?? null;
+        frame.blockRange = detector.BLOCK_RANGE;
         bonkverse.emit('debugFrame', frame);
       },
 
