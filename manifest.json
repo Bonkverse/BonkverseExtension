@@ -69,6 +69,7 @@
         "core/bonkverse-core.js",
         "core/settings.js",
         "core/mod-loader.js",
+        "mods/theme/ui.js",
         "mods/kill-tracker/history.js",
         "mods/kill-tracker/avatar.js",
         "mods/feat-callout/ui.js",

@@ -24,6 +24,7 @@
   // Shown in this order, under these groups. Labels and help are written for
   // every age: short and plain.
   const DEFINITIONS = [
+    { key: 'theme', group: 'Look', type: 'choice', label: 'Colors', help: 'Bonkverse colors, or bonk.io’s own look (light windows, brown buttons, bonk’s font).', default: 'bonkverse', options: [['bonkverse', 'Bonkverse'], ['bonk', 'bonk.io']] },
     { key: 'killFeed', group: 'In the game', label: 'Kill messages', help: 'Small messages in the corner for kills, assists and blocks.', default: true },
     { key: 'feats', group: 'In the game', label: 'Feats', help: 'Notice great plays, like a 360 kill or a long shot, with a small ⭐ message.', default: false },
     { key: 'featCallouts', group: 'In the game', label: 'Big feat animation', help: 'Your best plays also pop up big in the middle of the screen.', default: false, needs: 'feats' },
@@ -56,6 +57,7 @@
 
   /** A switch that needs another one (big animation needs Feats) is off when that one is. */
   function enabled(key) {
+    if (DEFINITIONS.find((d) => d.key === key)?.type === 'choice') return true;
     const def = DEFINITIONS.find((d) => d.key === key);
     if (def?.needs && !enabled(def.needs)) return false;
     return !!get(key);
