@@ -177,6 +177,7 @@
     // confirmedStep carries live game state; it stays inside the game frame.
     bonkverse._unclonable?.add('confirmedStep');
 
+    const debugFrames = bonkverse.debugFrame ? bonkverse.debugFrame.createDebugFrames() : null;
     const gameDetector = detector.createGameDetector();   // confirmed pass
     const liveDetector = detector.createGameDetector();   // live pass (Kill Tracker)
     const confirmed = stepsApi.createConfirmedSteps({
@@ -333,9 +334,26 @@
         if (settings.wl != null) this._lastKnownWl = settings.wl;
       },
 
+      // ── Debug overlay (mods/debug-overlay): off unless turned on ───────
+      // The main page sets debug.enabled; a frame goes out every 3 steps.
+      debug: { enabled: false, every: 3 },
+      _debugTick(c) {
+        if (!this.debug.enabled || !debugFrames) return;
+        if (c.step % this.debug.every !== 0) {
+          // Keep arrow distances accurate between frames.
+          debugFrames.build(c, (id) => this.getName(id), this._currentRound?.startStep ?? null);
+          return;
+        }
+        const frame = debugFrames.build(c, (id) => this.getName(id), this._currentRound?.startStep ?? null);
+        frame.mode = this._currentGame?.mode?.mode ?? null;
+        frame.round = this.roundNumber;
+        bonkverse.emit('debugFrame', frame);
+      },
+
       // ── Live pass: the newest step, no wait ────────────────────────────
       onHeadStep(c) {
         this._noteSettings(c.settings);
+        try { this._debugTick(c); } catch (err) { console.error('[Bonkverse] debug frame failed', err); }
         if (c.state?.scores) this.scores = c.state.scores.slice();
         if (c.state?.players) this._lastKnownPlayers = c.state.players;
         for (const ev of liveDetector.step(c)) {
@@ -1011,6 +1029,7 @@ if (window.__bonkversePostHook) {
     function _startSession({ state, step, localId, settings, players, joinedMidGame }) {
       confirmed.end();
       tracker.onSessionEnd();
+      debugFrames?.reset();
       gameDetector.reset();
       liveDetector.reset();
       tracker.startNewGame({ players, settings, joinedMidGame });

@@ -214,3 +214,19 @@ test("a block shows right away, is confirmed once, and lands in the round", () =
   assert.equal(kt.getRows().find((r) => r.player === "Ana").blocks, 1, "not counted twice");
   assert.equal(kt._currentRound.blocks[0].confirmed, true);
 });
+
+test("debug frames are sent only while the overlay is on", () => {
+  const g = playedGame();
+  const frames = [];
+  g.win.bonkverse.on("debugFrame", (f) => frames.push(f));
+  g.win.__script = {};
+  g.run(0, 30);
+  assert.equal(frames.length, 0);
+  g.win.top.bonkKillTracker.debug.enabled = true;
+  g.run(30, 60);
+  assert.ok(frames.length >= 9 && frames.length <= 11, `about 10 frames a second, got ${frames.length}`);
+  const f = frames.at(-1);
+  assert.equal(f.players.length, 3);
+  assert.equal(f.players[0].name, "Ana");
+  assert.ok(g.win.top.messages.some((m) => m.data.event === "debugFrame"), "frames reach the main page");
+});
