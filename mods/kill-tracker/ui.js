@@ -220,7 +220,17 @@
     </div>`;
     container.innerHTML = html;
     container.querySelectorAll('[data-setting]').forEach((input) => {
-      input.addEventListener('change', () => { S.set(input.dataset.setting, input.checked); renderSettings(); });
+      input.addEventListener('change', () => {
+        // Keep everything where it is: the page, the panel's scroll, and
+        // focus on the switch you just used.
+        const body = document.getElementById('ktBody');
+        const pageX = window.scrollX, pageY = window.scrollY, bodyY = body ? body.scrollTop : 0;
+        S.set(input.dataset.setting, input.checked);
+        renderSettings();
+        if (body) body.scrollTop = bodyY;
+        window.scrollTo(pageX, pageY);
+        container.querySelector(`[data-setting="${input.dataset.setting}"]`)?.focus({ preventScroll: true });
+      });
     });
     document.getElementById('ktSettingsBack').addEventListener('click', () => closeSettings());
     document.getElementById('ktResetGame').addEventListener('click', () => { getTracker()?.reset(); });
@@ -799,12 +809,12 @@
 .kt-btn--icon { min-width: 30px; padding: 3px 0; font-size: 15px; line-height: 1; }
 .kt-btn.active { background: var(--bv-selected); border-color: var(--bv-link); }
 .kt-switches { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
-.kt-switch { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 10px; background: var(--bv-thumb); border: 1px solid var(--bv-outline); cursor: pointer; }
+.kt-switch { position: relative; display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 10px; background: var(--bv-thumb); border: 1px solid var(--bv-outline); cursor: pointer; }
 .kt-switch--off { opacity: .55; cursor: default; }
 .kt-switch-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .kt-switch-label { font-size: 14px; font-weight: 600; }
 .kt-switch-help { font-size: 12px; color: var(--bv-muted); margin-top: 1px; }
-.kt-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.kt-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
 .kt-toggle { flex: none; position: relative; width: 40px; height: 22px; border-radius: 999px; background: var(--bv-outline); transition: background .15s; }
 .kt-toggle::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--bv-text); transition: transform .15s; }
 .kt-switch input:checked + .kt-toggle { background: var(--bv-link); }
