@@ -1,0 +1,82 @@
+/**
+ * Bonkverse — identity-watcher.js  (isolated world, bonk.io top page)
+ *
+ * Two jobs, both so page scripts never see a token or a key:
+ *
+ * 1. Watches for bonk.io's remember-me token (there only when the player
+ *    ticked "Remember me"; gone when they log out in bonk.io) and hands it
+ *    to the background, which signs the extension in with it
+ *    (background/identity.js). Sent when it changes, and again every few
+ *    minutes so a sign-in that had to wait (bonk.io busy) gets its turn.
+ *
+ * 2. Answers the page's `bonkverse:identity` requests with who the
+ *    extension is signed in as (bonkverse.identity in core/bonkverse-core.js,
+ *    for the in-game panel). Read only: signing out is in the popup.
+ *
+ *   request  { channel: 'bonkverse:identity', id, op: 'get' }
+ *   reply    { channel: 'bonkverse:identity-reply', id, ok, value? }
+ *
+ * BONK: where bonk.io keeps the token isn't documented. Its client sends it
+ * to login_auto.php as `rememberToken`; this reads a cookie of that name and
+ * falls back to localStorage. Check on the live site if sign-ins stop.
+ */
+(function () {
+  const api = globalThis.browser?.runtime?.id ? globalThis.browser : globalThis.chrome;
+  const NAME = 'rememberToken';
+  const CHECK_MS = 5 * 1000;
+  const RESEND_MS = 5 * 60 * 1000;
+
+  function readToken() {
+    for (const part of (document.cookie || '').split(';')) {
+      const at = part.indexOf('=');
+      if (at > 0 && part.slice(0, at).trim() === NAME) {
+        const value = decodeURIComponent(part.slice(at + 1).trim());
+        if (value) return value;
+      }
+    }
+    try {
+      const stored = window.localStorage.getItem(NAME);
+      if (stored) return stored;
+    } catch (_) {
+      /* storage blocked */
+    }
+    return null;
+  }
+
+  let last = null;
+  let sentAt = 0;
+
+  function check() {
+    const token = readToken();
+    const due = token && Date.now() - sentAt >= RESEND_MS;
+    if (token === last && !due) return;
+    last = token;
+    if (!token) return;
+    sentAt = Date.now();
+    try {
+      api.runtime.sendMessage({ type: 'identity:rememberToken', token }).catch?.(() => {});
+    } catch (_) {
+      /* the extension was reloaded: this page's script is orphaned */
+    }
+  }
+
+  check();
+  setInterval(check, CHECK_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) check();
+  });
+
+  window.addEventListener('message', async (e) => {
+    // Same origin only (see storage-bridge.js for why not e.source).
+    if (e.origin !== location.origin) return;
+    const d = e.data;
+    if (!d || d.channel !== 'bonkverse:identity' || typeof d.id !== 'string' || d.op !== 'get') return;
+    let value;
+    try {
+      value = await api.runtime.sendMessage({ type: 'identity:get' });
+    } catch (_) {
+      value = undefined;
+    }
+    window.postMessage({ channel: 'bonkverse:identity-reply', id: d.id, ok: Boolean(value), value }, location.origin);
+  });
+})();

@@ -51,6 +51,7 @@ test("every file the manifest references exists", () => {
     ...allScripts(source),
     ...source.content_scripts.flatMap((c) => c.css || []),
     source.background.service_worker,
+    "background/identity.js",
     source.action.default_popup,
     ...source.declarative_net_request.rule_resources.map((r) => r.path),
   ];
@@ -68,7 +69,7 @@ test("the alpha2s.js redirect points at a web-accessible runner", () => {
 
 test("firefox build uses background scripts and a gecko id", () => {
   const m = buildManifest(source, "firefox");
-  assert.deepEqual(m.background, { scripts: ["background.js"] });
+  assert.deepEqual(m.background, { scripts: ["background/identity.js", "background.js"] });
   assert.equal(m.browser_specific_settings.gecko.id, "bonkverse@bonkverse.io");
 });
 
@@ -87,4 +88,24 @@ test("buildManifest does not mutate its input", () => {
   const before = JSON.stringify(source);
   buildManifest(source, "firefox");
   assert.equal(JSON.stringify(source), before);
+});
+
+test("release builds talk only to bonkverse.io; dev builds also to a local server", () => {
+  const release = buildManifest(source, "chrome");
+  assert.deepEqual(release.host_permissions, ["https://bonk.io/*", "https://bonkverse.io/*"]);
+  const connect = release.content_scripts.find((c) => c.js.includes("core/connect-bridge.js"));
+  assert.deepEqual(connect.matches, ["https://bonkverse.io/extension/connect/*"]);
+  const dev = buildManifest(source, "chrome", { dev: true });
+  assert.ok(dev.host_permissions.includes("http://localhost:8000/*"));
+});
+
+test("the connect bridge runs only on the connect page, the watcher only on bonk.io's top page", () => {
+  const connect = source.content_scripts.find((c) => (c.js || []).includes("core/connect-bridge.js"));
+  for (const url of connect.matches) assert.match(url, /\/extension\/connect\/\*$/);
+  assert.equal(connect.world, undefined, "isolated world: the page can't reach the extension's messaging");
+  const watcher = source.content_scripts.find((c) => (c.js || []).includes("core/identity-watcher.js"));
+  assert.deepEqual(watcher.matches, ["https://bonk.io/*"]);
+  assert.ok(watcher.exclude_matches.some((u) => u.includes("gameframe")));
+  assert.equal(watcher.world, undefined);
+  assert.ok(!watcher.all_frames);
 });

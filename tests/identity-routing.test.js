@@ -1,0 +1,89 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const ROOT = path.join(__dirname, "..");
+const EXT = "chrome-extension://abc/";
+
+/** Runs background.js with a fake chrome and a fake identity; returns send(). */
+function background(name = "Bonkverse (dev)") {
+  let listener;
+  const ran = [];
+  const fakeIdentity = new Proxy({}, {
+    get: (_, prop) => (prop === "setApiBase" ? () => {} : async (...args) => { ran.push([prop, ...args]); return { ran: prop }; }),
+  });
+  const ctx = {
+    console: { log() {} },
+    URL, Promise, JSON, TextEncoder,
+    crypto: { randomUUID: () => "u", subtle: {} },
+    fetch: async () => { throw new Error("no network in tests"); },
+    BonkverseIdentity: { createIdentity: () => fakeIdentity },
+    chrome: {
+      runtime: {
+        id: "abc",
+        getManifest: () => ({ name }),
+        getURL: (p) => EXT + p,
+        onMessage: { addListener: (fn) => { listener = fn; } },
+        onInstalled: { addListener() {} },
+      },
+      storage: { local: { get: async () => ({}), set: async () => {} } },
+    },
+  };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "background.js"), "utf8"), ctx);
+  const send = (message, sender) =>
+    new Promise((resolve) => {
+      const async = listener(message, { id: "abc", frameId: 0, ...sender }, resolve);
+      if (!async) resolve("refused");
+    });
+  return { send, ran };
+}
+
+const BONK = { url: "https://bonk.io/" };
+const POPUP = { url: EXT + "popup.html" };
+const CONNECT = { url: "https://bonkverse.io/extension/connect/" };
+
+test("a remember-me token is taken only from bonk.io's top page", async () => {
+  const { send, ran } = background();
+  assert.deepEqual(await send({ type: "identity:rememberToken", token: "t" }, BONK), { ran: "onRememberToken" });
+  assert.equal(await send({ type: "identity:rememberToken", token: "t" }, { url: "https://bonk.io/gameframe-release.html", frameId: 3 }), "refused");
+  assert.equal(await send({ type: "identity:rememberToken", token: "t" }, { url: "https://bonk.io/", frameId: 2 }), "refused");
+  assert.equal(await send({ type: "identity:rememberToken", token: "t" }, CONNECT), "refused");
+  assert.equal(await send({ type: "identity:rememberToken", token: "t" }, POPUP), "refused");
+  assert.equal(ran.length, 1);
+});
+
+test("a connect code is taken only from the connect page", async () => {
+  const { send } = background();
+  assert.deepEqual(await send({ type: "identity:connect", code: "c" }, CONNECT), { ran: "connect" });
+  assert.equal(await send({ type: "identity:connect", code: "c" }, { url: "https://bonkverse.io/skins/" }), "refused");
+  assert.equal(await send({ type: "identity:connect", code: "c" }, { url: "https://evil.example/extension/connect/" }), "refused");
+  assert.equal(await send({ type: "identity:connect", code: "c" }, BONK), "refused");
+});
+
+test("only the popup can sign out or refresh; bonk.io may only read", async () => {
+  const { send } = background();
+  assert.deepEqual(await send({ type: "identity:signOut" }, POPUP), { ran: "signOut" });
+  assert.equal(await send({ type: "identity:signOut" }, BONK), "refused");
+  assert.equal(await send({ type: "identity:refresh" }, BONK), "refused");
+  assert.deepEqual(await send({ type: "identity:get" }, BONK), { ran: "state" });
+  assert.deepEqual(await send({ type: "identity:get" }, POPUP), { ran: "state" });
+  assert.equal(await send({ type: "identity:get" }, CONNECT), "refused");
+});
+
+test("messages from other extensions or unknown kinds are refused", async () => {
+  const { send } = background();
+  assert.equal(await send({ type: "identity:get" }, { ...POPUP, id: "someone-else" }), "refused");
+  assert.equal(await send({ type: "identity:wear" }, POPUP), "refused");
+  assert.equal(await send(null, POPUP), "refused");
+});
+
+test("release builds don't accept a local server's connect page", async () => {
+  const { send } = background("Bonkverse");
+  assert.equal(await send({ type: "identity:connect", code: "c" }, { url: "http://localhost:8000/extension/connect/" }), "refused");
+  const dev = background("Bonkverse (dev)");
+  assert.deepEqual(await dev.send({ type: "identity:connect", code: "c" }, { url: "http://localhost:8000/extension/connect/" }), { ran: "connect" });
+});

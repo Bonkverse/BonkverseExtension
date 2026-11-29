@@ -199,6 +199,43 @@
       },
     },
 
+    // ── Who the extension is signed in as (main page) ──────────────────────
+    // Asks core/identity-watcher.js (isolated world), which asks the
+    // background. Read only, and never a key: { signedIn, account, main,
+    // group, connectedForWear, source, signedOut, error, connectUrl }, or
+    // null when the extension can't say (tests, a reloaded extension).
+    identity: {
+      _pending: new Map(),
+      _listening: false,
+      get() {
+        const self = this;
+        if (!self._listening) {
+          self._listening = true;
+          window.addEventListener('message', (e) => {
+            if (e.origin !== location.origin) return;
+            const d = e.data;
+            if (!d || d.channel !== 'bonkverse:identity-reply') return;
+            const done = self._pending.get(d.id);
+            if (!done) return;
+            self._pending.delete(d.id);
+            done(d.ok ? d.value : null);
+          });
+        }
+        return new Promise((resolve) => {
+          const id = 'bvi' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+          const timer = setTimeout(() => {
+            self._pending.delete(id);
+            resolve(null);
+          }, 3000);
+          self._pending.set(id, (value) => {
+            clearTimeout(timer);
+            resolve(value);
+          });
+          window.postMessage({ channel: 'bonkverse:identity', id, op: 'get' }, location.origin);
+        });
+      },
+    },
+
     getKillTracker() {
       // Tracker lives on window.top so it's accessible from both contexts.
       return window.top.bonkKillTracker || null;

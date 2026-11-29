@@ -197,6 +197,7 @@
     if (!container) return;
     if (!S) { container.innerHTML = '<div class="kt-empty">Settings aren’t available.</div>'; return; }
     let html = `<nav class="kt-breadcrumb"><button type="button" class="kt-back" id="ktSettingsBack">‹ Back</button><span class="kt-sep">/</span><span>Settings</span></nav>`;
+    html += `<div class="kt-section-label">Bonkverse account</div><div class="kt-switches" id="ktAccount">${accountRow(lastAccount)}</div>`;
     let group = null;
     for (const d of S.DEFINITIONS) {
       if (d.group !== group) {
@@ -249,8 +250,37 @@
       if (body) body.scrollTop = y;
     }));
     document.getElementById('ktSettingsBack').addEventListener('click', () => closeSettings());
+    fillAccount();
     document.getElementById('ktResetGame').addEventListener('click', () => { getTracker()?.reset(); });
     document.getElementById('ktResetSettings').addEventListener('click', () => { S.resetAll(); renderSettings(); });
+  }
+
+  // Who the extension is signed in as (bonkverse.identity, read only;
+  // signing out is in the extension's popup). Short: one line and, when
+  // not signed in, the one thing to do about it.
+  let lastAccount;
+  function accountRow(a) {
+    if (a === undefined) return `<div class="kt-switch"><span class="kt-switch-text"><span class="kt-switch-help">Checking…</span></span></div>`;
+    if (a && a.signedIn) {
+      return `<div class="kt-switch"><span class="kt-switch-text"><span class="kt-switch-label">Signed in as ${esc(a.account)}</span><span class="kt-switch-help">Bonkverse knows it’s you. Sign out from the extension’s button in your browser.</span></span></div>`;
+    }
+    const help = !a
+      ? 'Reload bonk.io if this stays.'
+      : a.signedOut
+        ? 'You signed out. Connect again on bonkverse.io to sign back in.'
+        : 'Log in on bonk.io with “Remember me” and it signs in by itself, or connect on bonkverse.io.';
+    const button = a && a.connectUrl ? `<button type="button" class="kt-btn" id="ktConnect">Connect</button>` : '';
+    return `<div class="kt-switch"><span class="kt-switch-text"><span class="kt-switch-label">Not signed in</span><span class="kt-switch-help">${esc(help)}</span></span>${button}</div>`;
+  }
+  async function fillAccount() {
+    const a = window.bonkverse?.identity ? await window.bonkverse.identity.get() : null;
+    lastAccount = a;
+    const box = document.getElementById('ktAccount');
+    if (!box) return;
+    box.innerHTML = accountRow(a);
+    document.getElementById('ktConnect')?.addEventListener('click', () => {
+      window.open(a.connectUrl, '_blank', 'noopener');
+    });
   }
 
   // ── Live tab ──────────────────────────────────────────────────────────────

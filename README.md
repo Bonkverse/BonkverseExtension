@@ -8,7 +8,7 @@ The Bonkverse browser extension for [bonk.io](https://bonk.io): a kill tracker a
 2. Load the repo root as an unpacked extension (Chrome 111+ / Firefox 128+):
    - **Chrome:** `chrome://extensions` → Developer mode → Load unpacked → pick this folder.
    - **Firefox:** run `npm run build:dev`, then `about:debugging` → This Firefox → Load Temporary Add-on → `dist/firefox/manifest.json`.
-3. Open bonk.io. Press **K** for the Kill Tracker.
+3. Open bonk.io. Press **Tab** for the Bonkverse panel.
 
 Loading the root gives you the dev build ("Bonkverse (dev)"), which also includes the Tournament prototype (press **T**).
 
@@ -32,6 +32,18 @@ The extension is standalone: it doesn't need Bonk Commands, Game Mode Maker or a
 
 Game events are emitted in the game frame and forwarded to the main page over `postMessage`, so a mod can call `bonkverse.on('kill', …)` from either frame.
 
+## Signing in to Bonkverse
+
+The extension knows which Bonkverse account you are (RFC-0007 phase 3, site ADR 0029):
+
+- **By itself:** if you're logged in on bonk.io with "Remember me", `core/identity-watcher.js` hands bonk.io's remember-me token to the background, which trades it for the extension's own key (`POST /api/ext/v1/session/`).
+- **Otherwise:** the popup's **Connect on bonkverse.io** opens `/extension/connect/`; pressing Connect there hands `core/connect-bridge.js` a one-time code, traded for a key (`POST /api/ext/v1/connect/`).
+- **Sign out** in the popup ends every key and stops the automatic sign-in until you connect again.
+
+Keys and tokens stay in the background (`background/identity.js`, extension storage); pages and the panel only ever see the account name. Messages are accepted only from where they belong (`background.js`).
+
+To try it against a local site, load the dev build, run the site with `EXTENSION_API_ENABLED=1` on port 8000, and in the background console run `chrome.storage.local.set({ 'identity.apiBase': 'http://localhost:8000' })`, then reload the extension.
+
 ## Layout
 
 | Path | What it is |
@@ -43,11 +55,15 @@ Game events are emitted in the game frame and forwarded to the main page over `p
 | `core/game-hooks.js` | Game frame: finds bonk's classes in `alpha2s.js` and hooks them; safe mode (adapted from Game Mode Maker, see `NOTICE`) |
 | `core/run-injectors.js` | Runs every `bonkCodeInjectors` patcher over `alpha2s.js` and starts the game |
 | `core/mod-loader.js` | Main page: starts the mods and shows the status toast |
+| `core/identity-watcher.js` | Isolated, bonk.io top page: hands bonk.io's remember-me token to the background; answers the page's "who am I" |
+| `core/connect-bridge.js` | Isolated, bonkverse.io's connect page: hands its one-time code to the background |
+| `background/identity.js` | Background: the Bonkverse sign-in (keys, connect, sign out, me, wear) |
+| `background.js` | Background: routes messages to it, only from where each belongs |
 | `boot.js` | Last script in each frame: hooks the game frame or starts the mods |
 | `mods/kill-tracker/` | Live kill feed and game/round history |
 | `mods/tournament/` | Tournament prototype (dev builds only) |
 | `fonts/` | Jost, the Bonkverse UI font (SIL OFL, see `fonts/OFL.txt`) |
-| `popup.*` | Toolbar popup |
+| `popup.*` | Toolbar popup: who you're signed in as, Sign out or Connect |
 | `tests/` | `node --test` unit tests; `tests/helpers/page.js` is a tiny fake page for running the page scripts in Node |
 
 ## Roadmap
