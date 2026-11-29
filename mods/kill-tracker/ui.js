@@ -240,13 +240,15 @@
       : '';
 
     const showBlocks = ARROW_MODES.has(mode?.mode) || rows.some((r) => r.blocks);
+    const showAcc = ARROW_MODES.has(mode?.mode) || rows.some((r) => r.shots);
+    const acc = (s) => (s ? History.pct(History.accuracy(s.fired, s.hits, s.blocked)) : '—');
     let table;
     if (rows.length) {
       table = `
         <table class="kt-table">
           <thead><tr>
             <th class="kt-th-player">Player</th>
-            <th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${showBlocks ? '<th title="Blocks">B</th>' : ''}<th>K/D</th>
+            <th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${showBlocks ? '<th title="Blocks">B</th>' : ''}<th>K/D</th>${showAcc ? '<th title="Accuracy: hits ÷ shots not stopped by another arrow (updates about 3 s behind)">Acc</th>' : ''}
           </tr></thead>
           <tbody>${rows.map((r) => {
             const kd = r.deaths === 0 ? (r.kills > 0 ? '∞' : '—') : (r.kills / r.deaths).toFixed(2);
@@ -257,6 +259,7 @@
               <td class="kt-td-a">${r.assists || 0}</td>
               ${showBlocks ? `<td class="kt-td-b">${r.blocks || 0}</td>` : ''}
               <td class="kt-td-kd">${kd}</td>
+              ${showAcc ? `<td class="kt-td-acc" title="${r.shots ? `${r.shots.hits} hit · ${r.shots.blocked} blocked · ${r.shots.fired - r.shots.hits - r.shots.blocked} missed` : ''}">${acc(r.shots)}</td>` : ''}
             </tr>`;
           }).join('')}</tbody>
         </table>`;
@@ -273,6 +276,88 @@
       <div class="kt-section-label">This game</div>
       ${table}
     `;
+  }
+
+  // ── Stats tab: your career over saved games ───────────────────────────────
+  // Wins and losses, K/D, accuracy, with 1v1 and mode filters (owner,
+  // 2026-11-28: 1v1 numbers feed competitive rankings later). Built from the
+  // saved History (last 100 games on this browser) plus this session's
+  // finished games.
+  let statsView = { name: null, filter: 'all' };
+
+  function renderStatsTab() {
+    const container = document.getElementById('ktStatsContent');
+    if (!container || !History) return;
+    const { session, earlier } = historyGames();
+    const games = [...session.filter((g) => History.isFinished(g)), ...earlier];
+    const names = History.myNames(games);
+    if (!names.length) {
+      container.innerHTML = '<div class="kt-empty">Finish a game and your stats show up here.</div>';
+      return;
+    }
+    const current = getTracker()?._currentGame?.meName;
+    if (!statsView.name || !names.includes(statsView.name)) statsView.name = names.includes(current) ? current : names[0];
+    const mine = games.filter((g) => g.meName === statsView.name || (g.participants || []).includes(statsView.name));
+    const modes = [...new Set(mine.map((g) => g.mode?.mode).filter((m) => m && MODE_NAMES[m]))];
+    const filters = [['all', 'All games'], ['1v1', '1v1'], ...modes.map((m) => ['mode:' + m, MODE_NAMES[m]])];
+    if (!filters.some(([k]) => k === statsView.filter)) statsView.filter = 'all';
+    const f = statsView.filter;
+    const { totals: t, games: used } = History.careerStats(mine, statsView.name, {
+      oneVsOne: f === '1v1',
+      mode: f.startsWith('mode:') ? f.slice(5) : null,
+    });
+
+    let html = '';
+    if (names.length > 1) {
+      html += `<div class="kt-filter">${names.map((n) => `<button type="button" class="kt-pill${n === statsView.name ? ' active' : ''}" data-name="${esc(n)}">${esc(n)}</button>`).join('')}</div>`;
+    }
+    html += `<div class="kt-filter">${filters.map(([k, label]) => `<button type="button" class="kt-pill${k === f ? ' active' : ''}" data-filter="${esc(k)}">${esc(label)}</button>`).join('')}</div>`;
+
+    if (!t.games) {
+      html += '<div class="kt-empty">No games for this filter yet.</div>';
+    } else {
+      const pctOrDash = (v) => (v == null ? '—' : `${Math.round(v * 100)}%`);
+      const tiles = [
+        ['Games', t.games], ['Wins', t.wins], ['Losses', t.losses], ['Win rate', pctOrDash(t.winRate)],
+        ['K/D', (Math.round(t.kd * 100) / 100).toString()], ['Kills', t.kills],
+        ...(t.fired ? [['Accuracy', pctOrDash(t.accuracy)]] : []),
+        ['Feats', t.feats], ['Best streak', t.bestStreak],
+      ];
+      html += `<div class="kt-tiles">${tiles.map(([l, v]) => `<div class="kt-tile"><div class="kt-tile-num">${esc(v)}</div><div class="kt-tile-label">${l}</div></div>`).join('')}</div>`;
+      if (t.fired) {
+        const missed = t.fired - t.hits - t.shotsBlocked;
+        html += `<div class="kt-note">${t.fired} arrows: ${t.hits} hit · ${t.shotsBlocked} blocked by an arrow · ${missed} missed. Accuracy leaves blocked arrows out.</div>`;
+      }
+      // Form: the last 10 results, newest first (letters, not color alone).
+      const form = used.slice(0, 10).filter((u) => u.result != null);
+      if (form.length) {
+        html += `<div class="kt-section-label">Last ${form.length} results</div><div class="kt-form">${form.map((u) => `<span class="kt-form-${u.result ? 'w' : 'l'}" title="${u.result ? 'Win' : 'Loss'}">${u.result ? 'W' : 'L'}</span>`).join('')}</div>`;
+      }
+      html += '<div class="kt-section-label">Recent games</div><div class="kt-list">';
+      for (const u of used.slice(0, 15)) {
+        const g = u.g;
+        const others = (g.participants || []).filter((n) => n !== statsView.name);
+        const vs = g.oneVsOne && others.length ? `vs ${esc(others[0])}` : esc(modeName(g.mode) || 'Game');
+        const res = u.result === true ? '<span class="kt-status kt-status--win">Win</span>' : u.result === false ? '<span class="kt-status kt-status--quiet">Loss</span>' : '<span class="kt-status kt-status--quiet">—</span>';
+        const line = u.me ? `${u.me.kills}–${u.me.deaths}${u.me.fired ? ' · ' + History.pct(u.me.accuracy) + ' acc' : ''}` : '';
+        html += `
+          <button type="button" class="kt-row" data-summary="${esc(g.id)}">
+            <span class="kt-row-top"><span class="kt-row-label">${g.oneVsOne ? '1v1 · ' : ''}${vs}</span>${res}</span>
+            <span class="kt-row-bottom"><span class="kt-muted">${[g.oneVsOne ? modeName(g.mode) : '', line, timeAgo(g.endedAt || g.startedAt)].filter(Boolean).join(' · ')}</span></span>
+            <span class="kt-chevron" aria-hidden="true">›</span>
+          </button>`;
+      }
+      html += '</div>';
+      html += '<div class="kt-note">From your last 100 saved games on this browser.</div>';
+    }
+
+    container.innerHTML = html;
+    container.querySelectorAll('[data-name]').forEach((b) => b.addEventListener('click', () => { statsView.name = b.dataset.name; renderStatsTab(); }));
+    container.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { statsView.filter = b.dataset.filter; renderStatsTab(); }));
+    container.querySelectorAll('[data-summary]').forEach((b) => b.addEventListener('click', () => {
+      const g = findGame(b.dataset.summary);
+      if (g && window.BonkverseMatchSummary) window.BonkverseMatchSummary.open(g);
+    }));
   }
 
   // ── History tab ───────────────────────────────────────────────────────────
@@ -310,7 +395,7 @@
     const blocks = History.totalBlocks(g);
     const feats = History.totalFeats(g);
     const scores = g.finalScores.map((s) => `${esc(s.name)}: ${s.score}`).join(' · ');
-    const meta = [modeName(g.mode), plural(g.rounds.length, 'round'), plural(kills, 'kill'), assists ? plural(assists, 'assist') : '', blocks ? plural(blocks, 'block') : '', feats ? plural(feats, 'feat') : '']
+    const meta = [g.oneVsOne ? '1v1' : '', modeName(g.mode), plural(g.rounds.length, 'round'), plural(kills, 'kill'), assists ? plural(assists, 'assist') : '', blocks ? plural(blocks, 'block') : '', feats ? plural(feats, 'feat') : '']
       .filter(Boolean).join(' · ');
     return `
       <button type="button" class="kt-row" data-game="${esc(g.id)}">
@@ -408,9 +493,10 @@
     if (stats.length) {
       const withBlocks = ARROW_MODES.has(g.mode?.mode) || stats.some((p) => p.blocks);
       const withFeats = stats.some((p) => p.feats);
+      const withAcc = stats.some((p) => p.fired);
       html += `
         <table class="kt-table kt-table--game">
-          <thead><tr><th class="kt-th-player">Player</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${withBlocks ? '<th title="Blocks">B</th>' : ''}${withFeats ? '<th title="Feats">⭐</th>' : ''}</tr></thead>
+          <thead><tr><th class="kt-th-player">Player</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${withBlocks ? '<th title="Blocks">B</th>' : ''}${withFeats ? '<th title="Feats">⭐</th>' : ''}${withAcc ? '<th title="Accuracy">Acc</th>' : ''}</tr></thead>
           <tbody>${stats.map((p) => `<tr>
             <td class="kt-td-player">${esc(p.name)}</td>
             <td class="kt-td-k">${p.kills}</td>
@@ -418,6 +504,7 @@
             <td class="kt-td-a">${p.assists}</td>
             ${withBlocks ? `<td class="kt-td-b">${p.blocks}</td>` : ''}
             ${withFeats ? `<td class="kt-td-f">${p.feats}</td>` : ''}
+            ${withAcc ? `<td class="kt-td-acc">${History.pct(p.accuracy)}</td>` : ''}
           </tr>`).join('')}</tbody>
         </table>`;
     }
@@ -675,10 +762,23 @@
 .kt-records strong { color: var(--bv-text); }
 .kt-table--game { margin-bottom: 12px; }
 .kt-td-kd { color: var(--bv-muted); font-size: 13px; }
+.kt-td-acc { font-variant-numeric: tabular-nums; }
 
 /* History: lists */
 .kt-summary { margin-bottom: 12px; }
 .kt-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.kt-filter { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.kt-pill { background: var(--bv-page); border: 1px solid var(--bv-outline); color: var(--bv-muted); border-radius: 999px; padding: 3px 11px; font: inherit; font-size: 13px; cursor: pointer; }
+.kt-pill.active { background: var(--bv-selected); color: var(--bv-text); border-color: var(--bv-link); }
+.kt-pill:focus-visible { outline: 2px solid var(--bv-link); outline-offset: 2px; }
+.kt-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.kt-tile { background: var(--bv-thumb); border: 1px solid var(--bv-outline); border-radius: 9px; padding: 8px 4px; text-align: center; }
+.kt-tile-num { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kt-tile-label { font-size: 12px; color: var(--bv-muted); }
+.kt-form { display: flex; gap: 4px; margin-bottom: 8px; }
+.kt-form span { width: 24px; height: 24px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
+.kt-form-w { background: var(--bv-selected); color: var(--bv-link); border: 1px solid var(--bv-link); }
+.kt-form-l { background: var(--bv-thumb); color: var(--bv-muted); border: 1px solid var(--bv-outline); }
 .kt-chip { padding: 3px 9px; border-radius: 9px; background: var(--bv-thumb); font-size: 13px; }
 .kt-chip strong { margin-left: 3px; }
 
@@ -823,10 +923,12 @@
       <div class="kt-tabs" role="tablist">
         <button type="button" class="kt-tab active" role="tab" data-tab="live">Live</button>
         <button type="button" class="kt-tab" role="tab" data-tab="history">History</button>
+        <button type="button" class="kt-tab" role="tab" data-tab="stats">Stats</button>
       </div>
       <div id="ktBody">
         <div id="ktLiveContent"></div>
         <div id="ktHistoryContent" hidden></div>
+        <div id="ktStatsContent" hidden></div>
       </div>
     `;
 
@@ -844,7 +946,9 @@
         panel.querySelectorAll('.kt-tab').forEach((t) => t.classList.toggle('active', t === tab));
         document.getElementById('ktLiveContent').hidden = activeTab !== 'live';
         document.getElementById('ktHistoryContent').hidden = activeTab !== 'history';
+        document.getElementById('ktStatsContent').hidden = activeTab !== 'stats';
         if (activeTab === 'live') renderLiveTab();
+        else if (activeTab === 'stats') renderStatsTab();
         else { historyView = null; renderHistoryTab(); }
       });
     });
@@ -894,7 +998,7 @@
       e.preventDefault(); e.stopPropagation();
       const visible = panel.style.display === 'block';
       panel.style.display = visible ? 'none' : 'block';
-      if (!visible) { if (activeTab === 'live') renderLiveTab(); else renderHistoryTab(); }
+      if (!visible) { if (activeTab === 'live') renderLiveTab(); else if (activeTab === 'stats') renderStatsTab(); else renderHistoryTab(); }
     }
     document.addEventListener('keydown', handleK, true);
     (function attachIframeListener() {
@@ -910,7 +1014,7 @@
     if (bv) {
       for (const ev of ['matchEnd', 'gameSessionEnd', 'gameStart']) {
         bv.on(ev, () => setTimeout(() => {
-          saveFinished().then(() => { if (activeTab === 'history') renderHistoryTab(); });
+          saveFinished().then(() => { if (activeTab === 'history') renderHistoryTab(); else if (activeTab === 'stats') renderStatsTab(); });
         }, 0));
       }
       // The match summary pops up when a match ends (after bonk's winner
@@ -923,7 +1027,7 @@
       }, 1500));
       bv.on('gameStart', () => window.BonkverseMatchSummary?.close());
     }
-    loadSaved().then(() => { if (activeTab === 'history') renderHistoryTab(); });
+    loadSaved().then(() => { if (activeTab === 'history') renderHistoryTab(); else if (activeTab === 'stats') renderStatsTab(); });
 
     // Polling
     setInterval(() => { if (panel.style.display === 'block' && activeTab === 'live') renderLiveTab(); }, 500);

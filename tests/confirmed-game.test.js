@@ -287,3 +287,28 @@ test("milestones: a 5-kill streak shows as yours, is saved apart from feats", ()
   assert.equal(H.roundFeats(r).milestones[0].name, "Killing spree");
   assert.equal(H.countRound(r).feats, 0, "milestones aren't counted as feats");
 });
+
+test("shots: counted once confirmed, per game and round; 1v1 tag", () => {
+  const g = playedGame();
+  const kt = g.win.top.bonkKillTracker;
+  const settings = { map: {}, gt: 2, wl: 9, q: false, tl: false, tea: false, ga: "b", mo: "ar", bal: [] };
+  const discs = { 0: { x: 0, y: 0, xv: 0, yv: 0, team: 1 }, 1: { x: 20, y: 0, xv: 0, yv: 0, team: 1 } };
+  let n = 800;
+  const step = (projectiles, extra = {}) => {
+    const c = { step: n++, state: { rc: 1, fte: -1, lscr: -1, scores: [], discs, discDeaths: [], projectiles }, settings, extra: { bumps: [], arrowHits: [], arrowClashes: [], arrowWalls: [], ...extra } };
+    kt.onHeadStep(c);
+    return c;
+  };
+  const steps = [];
+  steps.push(step([{ type: "arrow", did: 0, x: 1, y: 0, xv: 30, yv: 0, fte: 150 }, { type: "arrow", did: 1, x: 19, y: 0, xv: -30, yv: 0, fte: 150 }]));
+  steps.push(step([{ type: "arrow", did: 0, x: 2, y: 0, xv: 30, yv: 0, fte: 149 }, { type: "arrow", did: 1, x: 18, y: 0, xv: -30, yv: 0, fte: 149 }], { arrowHits: [{ shooter: 0, victim: 1, arrow: 0 }] }));
+  steps.push(step([]));
+  assert.deepEqual(JSON.parse(JSON.stringify(kt.shots)), {}, "nothing counted before confirmation");
+  for (const c of steps) kt.onConfirmedStep(c);
+  assert.deepEqual(JSON.parse(JSON.stringify(kt.shots)), { 0: { fired: 1, hits: 1, blocked: 0 }, 1: { fired: 1, hits: 0, blocked: 0 } });
+  const H = require("../mods/kill-tracker/history.js");
+  const snap = JSON.parse(JSON.stringify(H.snapshotGame(kt._currentGame, kt, true)));
+  assert.equal(snap.oneVsOne, true);
+  const ana = H.matchStats(snap).find((p) => p.name === "Ana");
+  assert.deepEqual([ana.fired, ana.hits, ana.accuracy], [1, 1, 1]);
+});

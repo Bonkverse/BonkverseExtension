@@ -185,6 +185,8 @@
     const liveFeats = featsApi ? featsApi.createFeatDetector() : null;
     // Lobby milestones (streaks, totals, feat counts): one room, many games.
     const milestones = bonkverse.milestones ? bonkverse.milestones.createMilestones() : null;
+    // Hit / blocked / miss per arrow, confirmed pass only (for rankings later).
+    const shotTracker = bonkverse.shots ? bonkverse.shots.createShotTracker() : null;
     const confirmed = stepsApi.createConfirmedSteps({
       onHead: (c) => tracker.onHeadStep(c),
       onStep: (c) => tracker.onConfirmedStep(c),
@@ -212,6 +214,7 @@
       assists: {},
       blocks: {},
       feats: {},            // player → feats this game (moments, not records)
+      shots: {},            // player → { fired, hits, blocked } this game (confirmed)
       teamKills: {},
       scores: [],          // indexed by score slot (player id in FFA, team id in teams)
       roundNumber: 0,
@@ -272,7 +275,7 @@
       },
 
       getRows() {
-        const ids = new Set([...Object.keys(this.kills), ...Object.keys(this.deaths), ...Object.keys(this.assists), ...Object.keys(this.blocks)]);
+        const ids = new Set([...Object.keys(this.kills), ...Object.keys(this.deaths), ...Object.keys(this.assists), ...Object.keys(this.blocks), ...Object.keys(this.shots)]);
         return [...ids]
           .map((id) => ({
             id: Number(id),
@@ -281,8 +284,9 @@
             deaths: this.deaths[id] || 0,
             assists: this.assists[id] || 0,
             blocks: this.blocks[id] || 0,
+            shots: this.shots[id] ? { ...this.shots[id] } : null,
           }))
-          .filter((r) => r.kills || r.deaths || r.assists || r.blocks)
+          .filter((r) => r.kills || r.deaths || r.assists || r.blocks || r.shots)
           .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.assists - a.assists || a.player.localeCompare(b.player));
       },
 
@@ -292,6 +296,7 @@
         this.assists = {};
         this.blocks = {};
         this.feats = {};
+        this.shots = {};
         this.teamKills = {};
         this.scores = [];
         this.roundNumber = 0;
@@ -396,6 +401,8 @@
           else if (ev.type === 'clash') continue;
           else this._applyRoundEvent(ev);
         }
+        this._noteParticipants(c.state);
+        if (shotTracker) for (const sh of shotTracker.step(c)) this._applyShot(sh);
         if (confirmedFeats) {
           const missed = [];
           for (const f of confirmedFeats.step(c, events)) {
@@ -563,6 +570,37 @@
           bonkverse.emit('milestone', { key: m.key, name: m.name, playerName: m.player, value: m.value, tier: m.tier });
           bvLog('KILL', `milestone: ${m.player} · ${m.name}`);
         }
+      },
+
+      // Everyone who had a disc in the game (for the 1v1 tag and win/loss).
+      _noteParticipants(state) {
+        const g = this._currentGame;
+        if (!g || !state?.discs) return;
+        g.participants ||= {};
+        for (const id of Object.keys(state.discs)) {
+          if (!state.discs[id]) continue;
+          const name = this.getName(Number(id));
+          if (name != null) g.participants[name] = true;
+        }
+      },
+
+      // One arrow's outcome: counted for the game and the round it was fired in.
+      _applyShot(sh) {
+        const add = (map) => {
+          const s = (map[sh.player] ||= { fired: 0, hits: 0, blocked: 0 });
+          s.fired++;
+          if (sh.outcome === 'hit') s.hits++;
+          else if (sh.outcome === 'blocked') s.blocked++;
+        };
+        add(this.shots);
+        const round = this._roundByRc(sh.round) || this._currentRound;
+        if (round) {
+          round.shots ||= {};
+          round.shotNames ||= {};
+          add(round.shots);
+          round.shotNames[sh.player] = this.getName(sh.player);
+        }
+        bonkverse.emit('shot', { player: sh.player, playerName: this.getName(sh.player), outcome: sh.outcome, round: round?.roundNumber ?? null, step: sh.step });
       },
 
       /** Lobby totals per player (milestones), for the match summary. */
@@ -1217,6 +1255,7 @@ if (window.__bonkversePostHook) {
       liveDetector.reset();
       confirmedFeats?.reset();
       liveFeats?.reset();
+      shotTracker?.reset();
       tracker.startNewGame({ players, settings, joinedMidGame });
       tracker.localId = localId ?? null;
       if (tracker._currentGame && localId != null) {
