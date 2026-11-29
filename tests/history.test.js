@@ -130,3 +130,50 @@ test("blocks are saved with the round and counted per player", () => {
   assert.equal(H.totalBlocks(snap), 1);
   assert.equal(H.playerStats(snap).find((p) => p.name === "Cy").blocks, 1);
 });
+
+// ── Match summary helpers ──────────────────────────────────────────────────
+const S = require("../mods/kill-tracker/history.js");
+const sumGame = {
+  meName: "Ana",
+  rounds: [
+    { roundNumber: 1, startStep: 0, endStep: 300, kills: [
+      { step: 30, killerName: "Ana", victimName: "Ben", assisterNames: [] },
+      { step: 60, killerName: "Ana", victimName: "Cy", assisterNames: ["Ben"] },
+      { step: 90, killerName: "Ben", victimName: "Ana", assisterNames: [] },
+    ], blocks: [{ blockerName: "Cy" }], feats: [{ key: "long_range", playerName: "Ana" }, { key: "streak", playerName: "Ana", milestone: true }] },
+    { roundNumber: 2, startStep: 400, endStep: 700, kills: [
+      { step: 450, killerName: "Ana", victimName: "Ben", assisterNames: [] },
+    ], blocks: [], feats: [] },
+  ],
+};
+
+test("matchStats: totals, best streak and K/D, whole match or one round", () => {
+  const all = S.matchStats(sumGame);
+  const ana = all.find((p) => p.name === "Ana");
+  assert.deepEqual([ana.kills, ana.deaths, ana.assists, ana.feats, ana.bestStreak, ana.kd, ana.me], [3, 1, 0, 1, 2, 3, true]);
+  assert.equal(all[0].name, "Ana");
+  assert.equal(all.find((p) => p.name === "Cy").blocks, 1);
+  const r2 = S.matchStats(sumGame, 1);
+  assert.deepEqual(r2.map((p) => [p.name, p.kills, p.deaths]), [["Ana", 1, 0], ["Ben", 0, 1]]);
+});
+
+test("perRound: one player's kills and deaths by round", () => {
+  assert.deepEqual(S.perRound(sumGame, "Ana"), [{ round: 1, kills: 2, deaths: 1 }, { round: 2, kills: 1, deaths: 0 }]);
+});
+
+test("killTimeline: running counts in seconds, with round marks", () => {
+  const t = S.killTimeline(sumGame);
+  assert.equal(t.seconds, true);
+  const ana = t.series.find((s) => s.name === "Ana");
+  assert.deepEqual(ana.points.map((p) => p.y), [0, 1, 2, 3, 3]);
+  assert.equal(ana.points[1].x, 1);
+  assert.equal(t.maxX, 700 / 30);
+  assert.deepEqual(t.rounds.map((r) => r.label), ["R1", "R2"]);
+});
+
+test("killTimeline: old games without steps fall back to kill order", () => {
+  const old = { rounds: [{ roundNumber: 1, kills: [{ killerName: "A", victimName: "B" }, { killerName: "A", victimName: "B" }] }] };
+  const t = S.killTimeline(old);
+  assert.equal(t.seconds, false);
+  assert.deepEqual(t.series[0].points.map((p) => [p.x, p.y]), [[0, 0], [1, 1], [2, 2], [2, 2]]);
+});

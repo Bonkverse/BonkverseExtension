@@ -50,15 +50,20 @@
       abandoned: !!g.abandoned && g.winnerId == null,
       live: isCurrentGame && !isFinished(g),
       isTeamMode: !!g.isTeamMode,
+      meName: g.meName || null,
+      meTeam: g.meTeam ?? null,
       winnerTeamPlayers: (g.winnerTeamPlayers || []).map((p) => ({ name: p.name })),
       finalScores: Object.entries(g.finalScores || {}).map(([id, score]) => ({ name: scoreName(id), score })),
       rounds: (g.rounds || []).map((r) => ({
         roundNumber: r.roundNumber,
+        startStep: r.startStep ?? null,
+        endStep: r.endStep ?? null,
         state: roundState(r, g, isCurrentGame),
         winnerName: r.winnerName || null,
         isTeamMode: !!r.isTeamMode,
         winnerTeamPlayers: (r.winnerTeamPlayers || []).map((p) => ({ name: p.name })),
         kills: (r.kills || []).map((k) => ({
+          step: k.step ?? null,
           killerName: k.killer != null ? k.killerName : null,
           victimName: k.victimName,
           assisterNames: (k.assisterNames || []).slice(),
@@ -80,8 +85,12 @@
           value: f.value ?? null,
           distance: f.distance ?? null,
           spin: f.spin ?? null,
-          bounces: f.bounces ?? null,
           pads: f.pads ?? null,
+          arrowSpeed: f.arrowSpeed ?? null,
+          targetSpeed: f.targetSpeed ?? null,
+          tier: f.tier || null,
+          stat: f.stat || null,
+          milestone: !!f.milestone,
           record: !!f.record,
         })),
       })),
@@ -108,7 +117,7 @@
       kills++;
       assists += (k.assisterNames || []).length;
     }
-    const feats = (r.feats || []).filter((f) => !f.record && !(f.parts == null && partOfCombo(r, f))).length;
+    const feats = (r.feats || []).filter((f) => !f.record && !f.milestone && !(f.parts == null && partOfCombo(r, f))).length;
     return { kills, assists, blocks: (r.blocks || []).length, feats };
   }
 
@@ -125,12 +134,13 @@
     return (r.feats || []).some((c) => c.key === 'trick_combo' && c.step === f.step && c.playerName === f.playerName && (c.parts || []).includes(f.key));
   }
 
-  /** Feats to show for a round: combos replace their parts; records apart. */
+  /** Feats to show for a round: combos replace their parts; records and milestones apart. */
   function roundFeats(r) {
     const all = r.feats || [];
     return {
-      moments: all.filter((f) => !f.record && !(f.key !== 'trick_combo' && partOfCombo(r, f))),
+      moments: all.filter((f) => !f.record && !f.milestone && !(f.key !== 'trick_combo' && partOfCombo(r, f))),
       records: all.filter((f) => f.record),
+      milestones: all.filter((f) => f.milestone),
     };
   }
 
@@ -162,8 +172,78 @@
     return [...by.values()].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.assists - a.assists || a.name.localeCompare(b.name));
   }
 
+  /**
+   * Per-player stats for a match summary, over the chosen rounds (all when
+   * `roundIdx` is null): kills, deaths, assists, blocks, feats, best streak
+   * (kills in a row without dying, within these rounds), K/D. Best first.
+   */
+  function matchStats(g, roundIdx = null) {
+    const rounds = roundIdx == null ? g.rounds : [g.rounds[roundIdx]].filter(Boolean);
+    const by = new Map();
+    const row = (name) => {
+      if (!by.has(name)) by.set(name, { name, kills: 0, deaths: 0, assists: 0, blocks: 0, feats: 0, streak: 0, bestStreak: 0, me: name === g.meName });
+      return by.get(name);
+    };
+    for (const r of rounds) {
+      for (const k of r.kills) {
+        if (k.victimName) { const v = row(k.victimName); v.deaths++; v.streak = 0; }
+        if (!k.killerName) continue;
+        const kr = row(k.killerName);
+        kr.kills++;
+        kr.streak++;
+        kr.bestStreak = Math.max(kr.bestStreak, kr.streak);
+        for (const a of k.assisterNames || []) row(a).assists++;
+      }
+      for (const b of r.blocks || []) if (b.blockerName) row(b.blockerName).blocks++;
+      for (const f of roundFeats(r).moments) if (f.playerName) row(f.playerName).feats++;
+    }
+    if (g.meName) row(g.meName);
+    const list = [...by.values()].map(({ streak, ...p }) => ({ ...p, kd: p.deaths ? p.kills / p.deaths : p.kills }));
+    return list.sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.assists - a.assists || a.name.localeCompare(b.name));
+  }
+
+  /** Kills and deaths per round for one player: [{ round, kills, deaths }]. */
+  function perRound(g, name) {
+    return g.rounds.map((r, i) => {
+      let kills = 0, deaths = 0;
+      for (const k of r.kills) {
+        if (k.killerName === name) kills++;
+        if (k.victimName === name) deaths++;
+      }
+      return { round: r.roundNumber || i + 1, kills, deaths };
+    });
+  }
+
+  /**
+   * Running kill counts over time for a line chart. x is seconds since the
+   * first round started (30 steps a second); games saved before kills had
+   * steps use the kill's order instead. Returns { series: [{ name, points:
+   * [{x, y}] }], rounds: [{ x, label }], maxX, seconds }.
+   */
+  function killTimeline(g, roundIdx = null, names = null) {
+    const rounds = roundIdx == null ? g.rounds : [g.rounds[roundIdx]].filter(Boolean);
+    const kills = [];
+    rounds.forEach((r) => r.kills.forEach((k) => { if (k.killerName) kills.push({ k, r }); }));
+    const seconds = kills.length > 0 && kills.every(({ k }) => k.step != null) && rounds[0]?.startStep != null;
+    const t0 = seconds ? rounds[0].startStep : 0;
+    const xOf = (step, i) => (seconds ? Math.max(0, (step - t0) / 30) : i + 1);
+    const want = names || [...new Set(kills.map(({ k }) => k.killerName))];
+    const series = want.map((name) => ({ name, points: [{ x: 0, y: 0 }] }));
+    const byName = new Map(series.map((s) => [s.name, s]));
+    kills.forEach(({ k }, i) => {
+      const s = byName.get(k.killerName);
+      if (s) s.points.push({ x: xOf(k.step, i), y: s.points[s.points.length - 1].y + 1 });
+    });
+    const lastRound = rounds[rounds.length - 1];
+    let maxX = kills.length ? xOf(kills[kills.length - 1].k.step, kills.length - 1) : 1;
+    if (seconds && lastRound?.endStep != null) maxX = Math.max(maxX, (lastRound.endStep - t0) / 30);
+    for (const s of series) s.points.push({ x: maxX, y: s.points[s.points.length - 1].y });
+    const marks = seconds ? rounds.map((r, i) => ({ x: (r.startStep - t0) / 30, label: `R${r.roundNumber || i + 1}` })).filter((m) => m.x >= 0) : [];
+    return { series, rounds: marks, maxX: maxX || 1, seconds };
+  }
+
   return {
-    STORAGE_KEY, MAX_GAMES, VERSION,
+    STORAGE_KEY, MAX_GAMES, VERSION, matchStats, perRound, killTimeline,
     isFinished, roundState, snapshotGame, mergeHistory,
     countRound, totalKills, totalAssists, totalBlocks, totalFeats, roundFeats, playerStats,
   };

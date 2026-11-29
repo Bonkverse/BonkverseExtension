@@ -51,6 +51,7 @@
         "core/confirmed-steps.js",
         "core/game-detector.js",
         "core/feats.js",
+        "core/milestones.js",
         "core/debug-frame.js",
         "core/game-hooks.js",
         "boot.js"
@@ -66,6 +67,8 @@
         "core/bonkverse-core.js",
         "core/mod-loader.js",
         "mods/kill-tracker/history.js",
+        "mods/feat-callout/ui.js",
+        "mods/match-summary/ui.js",
         "mods/kill-tracker/ui.js",
         "mods/kill-tracker/mod.js",
         "mods/debug-overlay/ui.js",

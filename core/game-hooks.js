@@ -183,6 +183,8 @@
     const featsApi = bonkverse.feats || null;
     const confirmedFeats = featsApi ? featsApi.createFeatDetector() : null;
     const liveFeats = featsApi ? featsApi.createFeatDetector() : null;
+    // Lobby milestones (streaks, totals, feat counts): one room, many games.
+    const milestones = bonkverse.milestones ? bonkverse.milestones.createMilestones() : null;
     const confirmed = stepsApi.createConfirmedSteps({
       onHead: (c) => tracker.onHeadStep(c),
       onStep: (c) => tracker.onConfirmedStep(c),
@@ -464,7 +466,8 @@
           player: f.player, playerName: this.getName(f.player),
           other: f.other ?? null, otherName: f.other != null ? this.getName(f.other) : null,
           level: f.level ?? null, parts: f.parts || null, value: f.value ?? null,
-          record: !!f.record, spin: f.spin ?? null, bounces: f.bounces ?? null, distance: f.distance ?? null, pads: f.pads ?? null,
+          record: !!f.record, spin: f.spin ?? null, distance: f.distance ?? null, pads: f.pads ?? null,
+          arrowSpeed: f.arrowSpeed ?? null, targetSpeed: f.targetSpeed ?? null, tier: f.tier || null, stat: f.stat || null,
         };
       },
 
@@ -525,13 +528,51 @@
           const name = this.getName(player);
           const combo = fs.find((f) => f.key === 'trick_combo');
           const others = fs.filter((f) => !(combo && (f.key === 'trick_combo' || combo.parts.includes(f.key))));
-          const texts = [];
-          if (combo) texts.push(featsApi.featLabel(combo));
-          for (const f of others) texts.push(featsApi.featLabel(f));
+          const moments = combo ? [combo, ...others] : others;
+          const texts = moments.map((f) => featsApi.featLabel(f));
+          const items = moments.map((f) => this._featItem(f));
           const msg = `${name} · ${texts.join(' · ')}`;
-          this.pendingFeedEvents.push({ kind: 'feat', icon: '⭐', msg, raw: { player, playerName: name, texts } });
+          const tier = items.some((i) => i.tier === 'rare') ? 'rare' : 'common';
+          this.pendingFeedEvents.push({ kind: 'feat', icon: '⭐', msg, raw: { player, playerName: name, texts, items, tier, isMe: this._isMe(name) } });
           bvLog('KILL', `feat: ${msg}`);
+          if (milestones) this._applyMilestones(milestones.feats(name, fs.map((f) => f.key), moments.length), fs[0].round);
         }
+      },
+
+      _isMe(name) {
+        return this.localId != null && name != null && name === this.getName(this.localId);
+      },
+
+      // What the main page needs to draw a feat (toast or callout).
+      _featItem(f) {
+        return {
+          key: f.key, name: f.name, label: featsApi.featLabel(f), tier: f.tier || 'common', stat: f.stat || null,
+          parts: f.parts ? f.parts.map((k) => featsApi.partName(k, f)) : null,
+          otherName: f.other != null ? this.getName(f.other) : null,
+        };
+      },
+
+      // Lobby milestones: saved with the round (not counted as feats), shown
+      // like feats.
+      _applyMilestones(list, rc) {
+        for (const m of list || []) {
+          const round = this._roundByRc(rc) || this._currentRound;
+          const rec = { key: m.key, name: m.name, step: null, round: rc, player: null, playerName: m.player, value: m.value, tier: m.tier, stat: m.stat, feat: m.feat || null, milestone: true, confirmed: true };
+          if (round) (round.feats ||= []).push(rec);
+          const item = { key: m.key, name: m.name, label: m.name, tier: m.tier, stat: m.stat, parts: null, otherName: null, milestone: true };
+          this.pendingFeedEvents.push({ kind: 'feat', icon: '🏆', msg: `${m.player} · ${m.name}`, raw: { playerName: m.player, texts: [m.name], items: [item], tier: m.tier, isMe: this._isMe(m.player), milestone: true } });
+          bonkverse.emit('milestone', { key: m.key, name: m.name, playerName: m.player, value: m.value, tier: m.tier });
+          bvLog('KILL', `milestone: ${m.player} · ${m.name}`);
+        }
+      },
+
+      /** Lobby totals per player (milestones), for the match summary. */
+      lobbyStats() {
+        return milestones ? milestones.stats() : [];
+      },
+
+      newLobby() {
+        milestones?.reset();
       },
 
       // ── Blocks (your arrow stops an enemy arrow heading for your side) ──
@@ -551,6 +592,7 @@
       _countBlock(ev) {
         const pub = this._publicBlock(ev);
         bump(this.blocks, ev.blocker, 1);
+        if (milestones) this._applyMilestones(milestones.block(pub.blockerName), ev.round);
         const record = { ...pub, confirmed: false };
         const round = this._roundByRc(ev.round) || this._currentRound;
         if (round) {
@@ -564,6 +606,7 @@
 
       _retractBlock(live) {
         bump(this.blocks, live.ev.blocker, -1);
+        milestones?.unblock(live.record.blockerName);
         const r = live.record._round;
         if (r && r.blocks) {
           const i = r.blocks.indexOf(live.record);
@@ -743,12 +786,14 @@
           record._round = round;
         }
         if (withFeed) this._feed(pub);
+        if (milestones) this._applyMilestones(milestones.kill(pub.killerName ?? null, pub.victimName), ev.round);
         return record;
       },
 
       // Undo a death added by _count (a rollback changed it).
       _retract(live) {
         const { victim, killer, assisters = [] } = live.ev;
+        milestones?.unkill(live.record.killerName ?? null);
         bump(this.deaths, victim, -1);
         if (killer != null) {
           bump(this.kills, killer, -1);
@@ -1084,6 +1129,7 @@ if (window.__bonkversePostHook) {
       window.NetworkEngine = function (...args) {
         const engine = new _NEOld(...args);
         window.__bvNetworkEngine = engine;
+        tracker.newLobby(); // a new room
 
         bonkverse.emit('networkEngineCreated', { engine });
         return engine;
@@ -1174,6 +1220,10 @@ if (window.__bonkversePostHook) {
       liveFeats?.reset();
       tracker.startNewGame({ players, settings, joinedMidGame });
       tracker.localId = localId ?? null;
+      if (tracker._currentGame && localId != null) {
+        tracker._currentGame.meName = tracker.getName(localId);
+        tracker._currentGame.meTeam = players?.[localId]?.team ?? null;
+      }
       confirmed.seed(state, step, { settings });
       bonkverse.emit('gameStart', { step, joinedMidGame, mode: detector.classifyMode(settings) });
       bvLog('GAME', `MATCH START — Game ${tracker._currentGame?.gameNumber ?? '?'}${joinedMidGame ? ' (joined mid-game)' : ''}`);

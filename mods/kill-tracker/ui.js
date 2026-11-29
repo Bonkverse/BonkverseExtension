@@ -1,7 +1,7 @@
 /**
  * Bonkverse — Kill Tracker UI (main page)
  *
- * The panel (K to toggle) and the kill feed. It reads the tracker that lives
+ * The panel (Tab to toggle) and the kill feed. It reads the tracker that lives
  * in the game frame (window.bonkKillTracker there) and the saved history
  * (mods/kill-tracker/history.js, kept in extension storage).
  *
@@ -36,12 +36,13 @@
   }
 
   const ARROW_MODES = new Set(['ar', 'ard']);
-  const FEAT_PART_NAMES = { kill_360: '360 kill', wall_bounce: 'wall bounce', pad_shot: 'pad shot', pad_boost: 'pad boost', long_range: 'long range', from_grave: 'from the grave' };
+  const FEAT_PART_NAMES = { kill_360: '360 kill', pad_shot: 'pad shot', pad_boost: 'pad boost', long_range: 'long range', fast_arrow: 'fast arrow', fast_target: 'fast target', from_grave: 'from the grave', wall_bounce: 'wall bounce' };
   // Same wording as core/feats.js featLabel (that file runs in the game frame).
   function featDetail(key, f) {
     if (key === 'long_range' && f.distance) return ` ${Math.round(f.distance)} m`;
     if (key === 'kill_360' && f.spin) return ` (${Math.abs(f.spin)}°)`;
-    if (key === 'wall_bounce' && f.bounces > 1) return ` ×${f.bounces}`;
+    if (key === 'fast_arrow' && f.arrowSpeed) return ` ${Math.round(f.arrowSpeed)} m/s`;
+    if (key === 'fast_target' && f.targetSpeed) return ` ${Math.round(f.targetSpeed)} m/s`;
     if (key === 'pad_shot' && f.pads > 1) return ` ×${f.pads}`;
     return '';
   }
@@ -148,7 +149,17 @@
       return;
     }
     if (entry.kind === 'feat') {
-      addFeedRow('feat', '⭐', entry.msg);
+      // Your rare feats and milestones get the big callout over the game;
+      // everything else is a toast.
+      const callout = window.BonkverseFeatCallout;
+      if (raw?.items && raw.isMe && callout) {
+        const rare = raw.items.filter((i) => i.tier === 'rare');
+        if (rare.length) callout.show({ ...raw, items: rare });
+        const rest = raw.items.filter((i) => i.tier !== 'rare');
+        if (rest.length) addFeedRow(raw.milestone ? 'milestone' : 'feat', raw.milestone ? '🏆' : '⭐', `${raw.playerName} · ${rest.map((i) => i.label).join(' · ')}`);
+        return;
+      }
+      addFeedRow(raw?.milestone ? 'milestone' : 'feat', raw?.milestone ? '🏆' : '⭐', entry.msg);
       return;
     }
     if (entry.kind === 'block' && raw) {
@@ -387,6 +398,9 @@
     const stats = History.playerStats(g);
 
     let html = breadcrumb([{ label: 'All games', back: 'games' }, { label: gameTitle(g) }]);
+    if (g.rounds.length && window.BonkverseMatchSummary) {
+      html += `<button type="button" class="kt-btn kt-btn--wide" id="ktOpenSummary">📊 Match summary</button>`;
+    }
     if (g.winnerName) {
       const team = g.isTeamMode && g.winnerTeamPlayers.length ? ` <span class="kt-muted">${g.winnerTeamPlayers.map((p) => esc(p.name)).join(', ')}</span>` : '';
       html += `<div class="kt-banner">🏆 ${nameHTML(g.winnerName)} won${team}</div>`;
@@ -426,6 +440,7 @@
 
     container.innerHTML = html;
     wireBack(container);
+    document.getElementById('ktOpenSummary')?.addEventListener('click', () => window.BonkverseMatchSummary.open(g));
     container.querySelectorAll('[data-round]').forEach((el) => {
       el.addEventListener('click', () => { historyView = { gameId: g.id, roundIdx: Number(el.dataset.round) }; renderHistoryTab(); });
     });
@@ -447,7 +462,7 @@
     html += `<div class="kt-banner">${banner}</div>`;
 
     const blocks = r.blocks || [];
-    const { moments, records } = History.roundFeats(r);
+    const { moments, records, milestones = [] } = History.roundFeats(r);
     if (records.length) {
       html += `<div class="kt-records">${records.map((f) => `<span>${esc(f.name)} <strong>${Number(f.value).toFixed(1)} m/s</strong> ${esc(f.playerName)}</span>`).join('')}</div>`;
     }
@@ -468,6 +483,9 @@
         const text = esc(featLabel(f));
         const on = f.otherName ? ` <span class="kt-kill-cause">on ${esc(f.otherName)}</span>` : '';
         html += `<li class="kt-kill kt-kill--feat"><span aria-hidden="true">⭐</span><span><strong>${esc(f.playerName)}</strong> ${text}${on}</span></li>`;
+      }
+      for (const m of milestones) {
+        html += `<li class="kt-kill kt-kill--feat"><span aria-hidden="true">🏆</span><span><strong>${esc(m.playerName)}</strong> ${esc(m.name)}</span></li>`;
       }
       for (const b of blocks) {
         const forWhom = b.targetName && b.targetName !== b.blockerName ? ` for ${esc(b.targetName)}` : '';
@@ -559,6 +577,7 @@
   outline-offset: 2px;
 }
 .kt-btn--danger { color: var(--bv-danger); border-color: var(--bv-danger); }
+.kt-btn--wide { display: block; width: 100%; margin: 0 0 10px; padding: 8px; font-size: 14px; }
 
 /* Tabs */
 .kt-tabs { display: flex; border-bottom: 1px solid var(--bv-outline); }
@@ -769,6 +788,8 @@
 .kt-feed-row--block { border-left-color: var(--bv-text); }
 .kt-feed-row--feat { border-left-color: var(--bv-gold); background: var(--bv-selected); }
 .kt-feed-row--feat .kt-feed-text { white-space: normal; }
+.kt-feed-row--milestone { border-left-color: var(--bv-link); background: var(--bv-selected); }
+.kt-feed-row--milestone .kt-feed-text { white-space: normal; }
 .kt-feed-row--clash { border-left-color: var(--bv-muted); color: var(--bv-muted); }
 .kt-feed-row.kt-feed-out { opacity: 0; transform: translateX(12px); }
 @keyframes ktFeedIn {
@@ -796,7 +817,7 @@
     panel.setAttribute('aria-label', 'Bonkverse Kill Tracker');
     panel.innerHTML = `
       <div id="ktHeader">
-        <span class="kt-title">Kill Tracker<span class="kt-hint">K to toggle</span></span>
+        <span class="kt-title">Kill Tracker<span class="kt-hint">Tab to toggle</span></span>
         <div class="kt-header-btns">
           <button type="button" class="kt-btn" id="ktDebug" title="Debug overlay (\` key)">Debug</button>
           <button type="button" class="kt-btn" id="ktReset" title="Reset this game's counts">Reset</button>
@@ -868,9 +889,10 @@
     });
     document.addEventListener('mouseup', () => { dragging = false; });
 
-    // K toggles the panel (not while typing).
+    // Tab toggles the panel (not while typing, and not with Shift/Ctrl/Alt,
+    // so the browser's own Tab shortcuts still work).
     function handleK(e) {
-      if (e.key.toLowerCase() !== 'k') return;
+      if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
       const active = e.target.ownerDocument.activeElement;
       if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return;
       e.preventDefault(); e.stopPropagation();
@@ -895,6 +917,15 @@
           saveFinished().then(() => { if (activeTab === 'history') renderHistoryTab(); });
         }, 0));
       }
+      // The match summary pops up when a match ends (after bonk's winner
+      // moment), and closes when the next game starts.
+      bv.on('matchEnd', () => setTimeout(() => {
+        const kt = getTracker();
+        const g = kt?._currentGame;
+        if (!g || !window.BonkverseMatchSummary || !History) return;
+        window.BonkverseMatchSummary.open(History.snapshotGame(g, kt, false), { lobby: kt.lobbyStats?.() || [] });
+      }, 1500));
+      bv.on('gameStart', () => window.BonkverseMatchSummary?.close());
     }
     loadSaved().then(() => { if (activeTab === 'history') renderHistoryTab(); });
 
