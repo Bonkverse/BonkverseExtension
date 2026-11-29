@@ -367,6 +367,7 @@
           assisters,
           deflectors,
           via,
+          arrow: killArrow,
           deathType: d.m,
           cause: via === 'arrow' && d.m === 1 && settings?.mo === 'ard' ? 'arrow' : (DEATH_CAUSE[d.m] || 'unknown'),
         });

@@ -180,6 +180,9 @@
     const debugFrames = bonkverse.debugFrame ? bonkverse.debugFrame.createDebugFrames() : null;
     const gameDetector = detector.createGameDetector();   // confirmed pass
     const liveDetector = detector.createGameDetector();   // live pass (Kill Tracker)
+    const featsApi = bonkverse.feats || null;
+    const confirmedFeats = featsApi ? featsApi.createFeatDetector() : null;
+    const liveFeats = featsApi ? featsApi.createFeatDetector() : null;
     const confirmed = stepsApi.createConfirmedSteps({
       onHead: (c) => tracker.onHeadStep(c),
       onStep: (c) => tracker.onConfirmedStep(c),
@@ -206,6 +209,7 @@
       deaths: {},
       assists: {},
       blocks: {},
+      feats: {},            // player → feats this game (moments, not records)
       teamKills: {},
       scores: [],          // indexed by score slot (player id in FFA, team id in teams)
       roundNumber: 0,
@@ -226,6 +230,7 @@
       _lastKnownWl: null,
       _live: new Map(),     // "step:victim" → live death waiting for confirmation
       _liveBlocks: new Map(), // "step:blocker:shooter" → live block waiting for confirmation
+      _liveFeats: new Map(),  // "key:step:player" → live feat waiting for confirmation
 
       getName(id) {
         if (id == null) return '?';
@@ -284,6 +289,7 @@
         this.deaths = {};
         this.assists = {};
         this.blocks = {};
+        this.feats = {};
         this.teamKills = {};
         this.scores = [];
         this.roundNumber = 0;
@@ -300,6 +306,7 @@
         this._lastKnownWl = null;
         this._live = new Map();
         this._liveBlocks = new Map();
+        this._liveFeats = new Map();
         bonkverse.emit('killTrackerReset', {});
       },
 
@@ -359,11 +366,20 @@
         try { this._debugTick(c); } catch (err) { console.error('[Bonkverse] debug frame failed', err); }
         if (c.state?.scores) this.scores = c.state.scores.slice();
         if (c.state?.players) this._lastKnownPlayers = c.state.players;
-        for (const ev of liveDetector.step(c)) {
+        const events = liveDetector.step(c);
+        for (const ev of events) {
           if (ev.type === 'kill' || ev.type === 'death') this._applyLiveDeath(ev);
           else if (ev.type === 'block') this._applyLiveBlock(ev);
           else if (ev.type === 'clash') this._noteClash(ev);
           else this._applyRoundEvent(ev);
+        }
+        if (liveFeats) {
+          const fresh = [];
+          for (const f of liveFeats.step(c, events)) {
+            const added = this._applyLiveFeat(f);
+            if (added) fresh.push(f);
+          }
+          if (fresh.length) this._featToasts(fresh);
         }
       },
 
@@ -371,11 +387,25 @@
       onConfirmedStep(c) {
         this._noteSettings(c.settings);
         bonkverse.emit('confirmedStep', { step: c.step, inputs: c.inputs, state: c.state, settings: c.settings });
-        for (const ev of gameDetector.step(c)) {
+        const events = gameDetector.step(c);
+        for (const ev of events) {
           if (ev.type === 'kill' || ev.type === 'death') this._applyConfirmedDeath(ev);
           else if (ev.type === 'block') this._applyConfirmedBlock(ev);
           else if (ev.type === 'clash') continue;
           else this._applyRoundEvent(ev);
+        }
+        if (confirmedFeats) {
+          const missed = [];
+          for (const f of confirmedFeats.step(c, events)) {
+            if (this._applyConfirmedFeat(f)) missed.push(f);
+          }
+          if (missed.length) this._featToasts(missed);
+        }
+        for (const [key, live] of this._liveFeats) {
+          if (live.ev.step <= c.step) {
+            this._liveFeats.delete(key);
+            this._retractFeat(live);
+          }
         }
         for (const [key, live] of this._liveBlocks) {
           if (live.ev.step <= c.step) {
@@ -401,6 +431,8 @@
         for (const live of this._live.values()) this._retract(live);
         this._live.clear();
         for (const live of this._liveBlocks.values()) this._retractBlock(live);
+        for (const live of this._liveFeats.values()) this._retractFeat(live);
+        this._liveFeats.clear();
         this._liveBlocks.clear();
         // Left before the match had a winner.
         if (this._currentGame && this._currentGame.winnerId == null) {
@@ -419,6 +451,88 @@
         bvLog('DEBUG', `arrow clash (step ${ev.step}): ${a}'s arrow #${ev.ia} → ${near(ev.aNearest, ev.found.a)}; ${b}'s arrow #${ev.ib} → ${near(ev.bNearest, ev.found.b)}`);
         bonkverse.emit('arrowClash', { step: ev.step, a, b, aNearest: ev.aNearest, bNearest: ev.bNearest });
         if (isDev()) this.pendingFeedEvents.push({ kind: 'clash', icon: '🏹', msg: `${a}'s arrow hit ${b}'s arrow`, raw: null });
+      },
+
+      // ── Feats (core/feats.js) ──────────────────────────────────────────
+      _featKey(f) {
+        return f.key + ':' + f.step + ':' + f.player;
+      },
+
+      _publicFeat(f) {
+        return {
+          key: f.key, name: f.name, step: f.step, round: f.round,
+          player: f.player, playerName: this.getName(f.player),
+          other: f.other ?? null, otherName: f.other != null ? this.getName(f.other) : null,
+          level: f.level ?? null, parts: f.parts || null, value: f.value ?? null,
+          record: !!f.record, spin: f.spin ?? null, bounces: f.bounces ?? null, distance: f.distance ?? null,
+        };
+      },
+
+      _countFeat(f) {
+        const pub = this._publicFeat(f);
+        if (!f.record) bump(this.feats, f.player, 1);
+        const rec = { ...pub, confirmed: false };
+        const round = this._roundByRc(f.round) || this._currentRound;
+        if (round) {
+          (round.feats ||= []).push(rec);
+          rec._round = round;
+        }
+        return rec;
+      },
+
+      _retractFeat(live) {
+        if (!live.ev.record) bump(this.feats, live.ev.player, -1);
+        const r = live.record._round;
+        if (r && r.feats) {
+          const i = r.feats.indexOf(live.record);
+          if (i >= 0) r.feats.splice(i, 1);
+        }
+      },
+
+      // Returns true when the feat is new (for toasts).
+      _applyLiveFeat(f) {
+        const key = this._featKey(f);
+        if (this._liveFeats.has(key)) return false;
+        this._liveFeats.set(key, { ev: f, record: this._countFeat(f) });
+        bonkverse.emit('featLive', this._publicFeat(f));
+        return true;
+      },
+
+      // Returns true when the live pass had missed it (so it still needs a toast).
+      _applyConfirmedFeat(f) {
+        const key = this._featKey(f);
+        const live = this._liveFeats.get(key);
+        let missed = false;
+        if (live) {
+          this._liveFeats.delete(key);
+          live.record.confirmed = true;
+        } else {
+          this._countFeat(f).confirmed = true;
+          missed = true;
+        }
+        bonkverse.emit('feat', this._publicFeat(f));
+        return missed;
+      },
+
+      // One toast per player per step; a trick combo replaces its parts.
+      _featToasts(list) {
+        const byPlayer = new Map();
+        for (const f of list) {
+          if (f.record) continue;
+          (byPlayer.get(f.player) || byPlayer.set(f.player, []).get(f.player)).push(f);
+        }
+        for (const [player, fs] of byPlayer) {
+          const name = this.getName(player);
+          const combo = fs.find((f) => f.key === 'trick_combo');
+          const parts = combo ? combo.parts.map((k) => featsApi.featName(k)) : null;
+          const others = fs.filter((f) => !(combo && (f.key === 'trick_combo' || combo.parts.includes(f.key))));
+          const texts = [];
+          if (combo) texts.push(`${combo.name}: ${parts.join(' + ')}`);
+          for (const f of others) texts.push(f.name);
+          const msg = `${name} · ${texts.join(' · ')}`;
+          this.pendingFeedEvents.push({ kind: 'feat', icon: '⭐', msg, raw: { player, playerName: name, texts } });
+          bvLog('KILL', `feat: ${msg}`);
+        }
       },
 
       // ── Blocks (your arrow stops an enemy arrow heading for your side) ──
@@ -831,7 +945,7 @@ if (window.__bonkversePostHook) {
     // We only keep contacts bonk left enabled: bonk disables teammate bumps in
     // team games, bumps when player collisions are off, and arrows hitting
     // their own shooter or a teammate. Arrow-on-arrow contacts are always on.
-    let sideChannel = { bumps: [], arrowHits: [], arrowClashes: [] };
+    let sideChannel = { bumps: [], arrowHits: [], arrowClashes: [], arrowWalls: [] };
 
     // Dev builds ("Bonkverse (dev)"): log every contact that involves an
     // arrow, at most a few a second, to check what bonk reports.
@@ -872,6 +986,10 @@ if (window.__bonkversePostHook) {
             // Arrows bounce off each other (bonk never turns this off).
             // arrayID is the arrow's index in the state this step started from.
             sideChannel.arrowClashes.push({ a: a.discID, b: b.discID, ia: a.arrayID, ib: b.arrayID });
+          } else if (a.type === 'arrow' || b.type === 'arrow') {
+            // An arrow touching anything else: a platform (feats: wall bounce).
+            const arrow = a.type === 'arrow' ? a : b;
+            sideChannel.arrowWalls.push({ arrow: arrow.arrayID, shooter: arrow.discID });
           }
           if ((a.type === 'arrow' || b.type === 'arrow') && isDev()) _debugArrowContact(a, b);
         } catch (_) {}
@@ -897,7 +1015,7 @@ if (window.__bonkversePostHook) {
       }
 
       PhysicsClass.prototype.step = function (oldState, inputs, adminInputs, _len, gameSettings) {
-        sideChannel = { bumps: [], arrowHits: [], arrowClashes: [] };
+        sideChannel = { bumps: [], arrowHits: [], arrowClashes: [], arrowWalls: [] };
         _patchContactListener();
         const newState = _stepOLD.apply(this, arguments);
         // contactListener is created lazily inside the first step call.
@@ -1035,6 +1153,8 @@ if (window.__bonkversePostHook) {
       debugFrames?.reset();
       gameDetector.reset();
       liveDetector.reset();
+      confirmedFeats?.reset();
+      liveFeats?.reset();
       tracker.startNewGame({ players, settings, joinedMidGame });
       tracker.localId = localId ?? null;
       confirmed.seed(state, step, { settings });

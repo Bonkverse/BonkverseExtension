@@ -50,6 +50,7 @@
         "core/bonkverse-core.js",
         "core/confirmed-steps.js",
         "core/game-detector.js",
+        "core/feats.js",
         "core/debug-frame.js",
         "core/game-hooks.js",
         "boot.js"

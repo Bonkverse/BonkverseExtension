@@ -1,0 +1,274 @@
+/**
+ * Bonkverse — feats.js  (RFC-0007 5.13, 5.14: game feats, first pass)
+ *
+ * Turns confirmed steps plus the detector's events (game-detector.js) into
+ * feats: moments like a 360 kill or a clutch, and per-round records like
+ * the fastest arrow. Runs locally for toasts and the Kill Tracker; the same
+ * code is meant to run in the server's replay check later (RFC-0007 6.3).
+ *
+ * Thresholds are data (DEFAULT_FEAT_RULES), not code, so they can be tuned
+ * and, later, fetched from Bonkverse (RFC-0007 5.13 layer 2).
+ *
+ * What it tracks, from bonk's state (see game-detector.js for the sources):
+ *   - Each player's net bow rotation since their last shot (disc.da, degrees,
+ *     unwrapped step to step). An arrow remembers the rotation behind it.
+ *   - Each arrow from the step it appears, by its stable index: shooter, fire
+ *     point, launch speed, aim rotation, platform bounces (arrow-on-platform
+ *     contacts from the side channel).
+ *   - Deaths per player (from the step), kills per player (multi-kill),
+ *     assists per round (playmaker), who is alive per team (clutch).
+ *
+ * First pass covers Arrows / Death Arrows trick kills and the all-mode
+ * moments. Classic, Grapple and Football feats come later (5.14).
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else if (root.bonkverse) root.bonkverse.feats = api;
+})(typeof window !== 'undefined' ? window : globalThis, function () {
+  const ARROW_LIFE = 150;
+  const ARROW_MODES = new Set(['ar', 'ard']);
+
+  // Thresholds marked "start" in RFC-0007 5.14 are first guesses to tune.
+  const DEFAULT_FEAT_RULES = {
+    version: 1,
+    multiKillWindow: 90,     // steps (3 s): kills by one player this close together chain
+    longRange: 25,           // m: straight-line distance from where the arrow was fired
+    spin: 360,               // degrees of net bow rotation between shots for a 360 kill
+    playmakerAssists: 3,     // assists in one round
+  };
+
+  const NAMES = {
+    multi_kill: ['', '', 'Double kill', 'Triple kill', 'Quad kill'],
+    kill_360: '360 kill',
+    wall_bounce: 'Wall-bounce kill',
+    long_range: 'Long-range kill',
+    from_grave: 'From the grave',
+    trick_combo: ['', '', 'Double trick', 'Triple trick', 'Quad trick'],
+    playmaker: 'Playmaker',
+    clutch: 'Clutch',
+    flawless: 'Flawless',
+    fastest_arrow: 'Fastest arrow',
+    top_speed: 'Top speed',
+  };
+
+  function featName(key, level) {
+    const n = NAMES[key];
+    if (Array.isArray(n)) {
+      const lv = level || 2;
+      if (lv < n.length && n[lv]) return n[lv];
+      return key === 'multi_kill' ? `${lv}× kill` : `${lv}× trick`;
+    }
+    return n || key;
+  }
+
+  // Shortest signed difference between two angles in degrees, in (-180, 180].
+  function angleDelta(from, to) {
+    let d = (to - from) % 360;
+    if (d > 180) d -= 360;
+    if (d <= -180) d += 360;
+    return d;
+  }
+
+  function eachDisc(state, fn) {
+    const discs = state?.discs;
+    if (!discs) return;
+    for (const key of Object.keys(discs)) if (discs[key]) fn(Number(key), discs[key]);
+  }
+
+  function createFeatDetector(opts = {}) {
+    const rules = { ...DEFAULT_FEAT_RULES, ...(opts.rules || {}) };
+
+    let aim = new Map();        // player → { last: da, rot: net degrees since last shot }
+    let arrows = new Map();     // index → { did, firedStep, x0, y0, speed, rot, bounces }
+    let deaths = new Map();     // player → [steps] (this game)
+    let recentKills = new Map();// player → [steps]
+    let roundAssists = new Map();
+    let playmakers = new Set(); // players already credited this round
+    let lastAlive = new Map();  // team → { player, outnumbered }
+    let record = null;          // { fastestArrow: {player, value}, topSpeed: {player, value} }
+    let rc = null;
+    let prev = null;
+
+    function reset() {
+      aim = new Map();
+      arrows = new Map();
+      deaths = new Map();
+      recentKills = new Map();
+      newRound(null);
+      prev = null;
+    }
+
+    function newRound(roundRc) {
+      rc = roundRc;
+      roundAssists = new Map();
+      playmakers = new Set();
+      lastAlive = new Map();
+      record = { fastestArrow: null, topSpeed: null };
+      recentKills = new Map();
+    }
+
+    function teamOf(state, id) {
+      return state?.discs?.[id]?.team ?? prev?.discs?.[id]?.team ?? state?.players?.[id]?.team ?? null;
+    }
+
+    function feat(list, key, player, step, extra = {}) {
+      list.push({ type: 'feat', key, name: featName(key, extra.level), player, step, round: rc, ...extra });
+    }
+
+    /**
+     * @param c       a confirmed (or live) step { step, state, settings, extra }
+     * @param events  the detector's events for the same step
+     * @returns feat events
+     */
+    function step(c, events = []) {
+      const { state, settings, step: n } = c;
+      const extra = c.extra || {};
+      const out = [];
+      if (!state) return out;
+      const mode = settings?.mo;
+      const arrowMode = ARROW_MODES.has(mode);
+      const teams = !!settings?.tea;
+
+      if (state.rc !== rc) newRound(state.rc);
+
+      // ── Aim rotation, every step ─────────────────────────────────────
+      eachDisc(state, (id, d) => {
+        if (d.da == null) return;
+        const a = aim.get(id);
+        if (!a) aim.set(id, { last: d.da, rot: 0 });
+        else {
+          a.rot += angleDelta(a.last, d.da);
+          a.last = d.da;
+        }
+      });
+
+      // ── Arrows: new ones (fire point, launch speed, spin behind them) ─
+      const projectiles = state.projectiles || [];
+      const live = new Set();
+      for (let i = 0; i < projectiles.length; i++) {
+        const p = projectiles[i];
+        if (!p || (p.type && p.type !== 'arrow')) continue;
+        live.add(i);
+        const firedStep = n - (ARROW_LIFE - (p.fte ?? ARROW_LIFE));
+        const t = arrows.get(i);
+        if (t && t.did === p.did && Math.abs(t.firedStep - firedStep) <= 1) continue;
+        const a = aim.get(p.did);
+        const speed = Math.hypot(p.xv || 0, p.yv || 0);
+        arrows.set(i, { did: p.did, firedStep, x0: p.x, y0: p.y, speed, rot: a ? a.rot : 0, bounces: 0 });
+        if (a) a.rot = 0;
+        if (arrowMode && (!record.fastestArrow || speed > record.fastestArrow.value)) {
+          record.fastestArrow = { player: p.did, value: Math.round(speed * 10) / 10 };
+        }
+      }
+      // (Arrows that vanished are forgotten after this step's kills: the
+      // arrow that kills is usually gone from the state on that step.)
+
+      // Platform bounces (arrayID = index in the state this step started from).
+      const bounced = new Set();
+      for (const w of extra.arrowWalls || []) {
+        if (w.arrow == null || bounced.has(w.arrow)) continue;
+        bounced.add(w.arrow);
+        const t = arrows.get(w.arrow);
+        if (t) t.bounces++;
+      }
+
+      // Top speed this round.
+      eachDisc(state, (id, d) => {
+        const v = Math.hypot(d.xv || 0, d.yv || 0);
+        if (!record.topSpeed || v > record.topSpeed.value) record.topSpeed = { player: id, value: Math.round(v * 10) / 10 };
+      });
+
+      // ── Kills and deaths ──────────────────────────────────────────────
+      for (const ev of events) {
+        if (ev.type !== 'kill' && ev.type !== 'death') continue;
+        (deaths.get(ev.victim) || deaths.set(ev.victim, []).get(ev.victim)).push(n);
+      }
+      for (const ev of events) {
+        if (ev.type !== 'kill') continue;
+        const killer = ev.killer;
+
+        // Multi-kill: kills by one player within the window chain.
+        const ks = (recentKills.get(killer) || []).filter((s) => n - s <= rules.multiKillWindow);
+        ks.push(n);
+        recentKills.set(killer, ks);
+        if (ks.length >= 2) feat(out, 'multi_kill', killer, n, { level: ks.length, other: ev.victim });
+
+        // Playmaker: assists this round.
+        for (const a of ev.assisters || []) {
+          const count = (roundAssists.get(a) || 0) + 1;
+          roundAssists.set(a, count);
+          if (count >= rules.playmakerAssists && !playmakers.has(a)) {
+            playmakers.add(a);
+            feat(out, 'playmaker', a, n, { value: count });
+          }
+        }
+
+        // Trick kills: the killing arrow.
+        if (ev.via !== 'arrow' || ev.arrow == null) continue;
+        const t = arrows.get(ev.arrow);
+        if (!t || t.did !== killer) continue;
+        const parts = [];
+        if (Math.abs(t.rot) >= rules.spin) parts.push('kill_360');
+        if (t.bounces > 0) parts.push('wall_bounce');
+        const at = prev?.projectiles?.[ev.arrow] || state.projectiles?.[ev.arrow];
+        const dist = at ? Math.hypot(at.x - t.x0, at.y - t.y0) : 0;
+        if (dist >= rules.longRange) parts.push('long_range');
+        const died = (deaths.get(killer) || []).some((s) => s >= t.firedStep && s <= n) && !(state.discs && state.discs[killer]);
+        if (died) parts.push('from_grave');
+        if (!parts.length) continue;
+        const details = { spin: Math.round(t.rot), bounces: t.bounces, distance: Math.round(dist * 10) / 10 };
+        for (const p of parts) feat(out, p, killer, n, { other: ev.victim, ...details });
+        if (parts.length >= 2) feat(out, 'trick_combo', killer, n, { level: parts.length, parts, other: ev.victim, ...details });
+      }
+
+      for (const i of [...arrows.keys()]) if (!live.has(i)) arrows.delete(i);
+
+      // ── Clutch (team games): last alive on a team, outnumbered ───────
+      if (teams) {
+        const alive = new Map(); // team → [players]
+        eachDisc(state, (id, d) => {
+          if (d.team == null || d.team < 2) return;
+          (alive.get(d.team) || alive.set(d.team, []).get(d.team)).push(id);
+        });
+        const biggest = (except) => Math.max(0, ...[...alive].filter(([tm]) => tm !== except).map(([, ps]) => ps.length));
+        for (const [team, ps] of alive) {
+          if (ps.length !== 1) continue;
+          const la = lastAlive.get(team);
+          const entry = la && la.player === ps[0] ? la : { player: ps[0], outnumbered: false };
+          if (biggest(team) > 1) entry.outnumbered = true;
+          lastAlive.set(team, entry);
+        }
+      }
+
+      // ── Round end: clutch and records; match end: flawless ───────────
+      for (const ev of events) {
+        if (ev.type === 'roundEnd') {
+          if (teams && ev.winner != null) {
+            const la = lastAlive.get(ev.winner);
+            if (la && la.outnumbered && state.discs?.[la.player]) feat(out, 'clutch', la.player, n);
+          }
+          if (record.fastestArrow) feat(out, 'fastest_arrow', record.fastestArrow.player, n, { value: record.fastestArrow.value, record: true });
+          if (record.topSpeed) feat(out, 'top_speed', record.topSpeed.player, n, { value: record.topSpeed.value, record: true });
+        }
+        if (ev.type === 'matchEnd' && ev.winner != null) {
+          const winners = [];
+          if (ev.teams) {
+            const players = state.players || [];
+            players.forEach((p, id) => { if (p && p.team === ev.winner) winners.push(id); });
+          } else {
+            winners.push(ev.winner);
+          }
+          for (const id of winners) if (!(deaths.get(id) || []).length) feat(out, 'flawless', id, n);
+        }
+      }
+
+      prev = state;
+      return out;
+    }
+
+    return { step, reset, rules };
+  }
+
+  return { createFeatDetector, DEFAULT_FEAT_RULES, featName, angleDelta };
+});
