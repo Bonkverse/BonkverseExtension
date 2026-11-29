@@ -74,7 +74,7 @@
     if (!g || !H()) return;
     ensureStyle();
     close();
-    view = { g, lobby: opts.lobby || [], tab: g.meName ? 'you' : 'all', roundIdx: null, animate: true };
+    view = { g, lobby: opts.lobby || [], tab: g.meName ? 'you' : 'all', roundIdx: null, animate: true, details: false, open: new Set() };
     root = document.createElement('div');
     root.id = 'bonkverseSummary';
     root.setAttribute('role', 'dialog');
@@ -108,15 +108,24 @@
           <button type="button" role="tab" class="bvs-tab${tab === 'you' ? ' active' : ''}" data-tab="you" ${g.meName ? '' : 'disabled title="Your name wasn\'t recorded for this game"'}>You</button>
           <button type="button" role="tab" class="bvs-tab${tab === 'all' ? ' active' : ''}" data-tab="all">Everyone</button>
         </div>
-        <div class="bvs-chips">
+        ${view.details && g.rounds.length > 1 ? `<div class="bvs-chips">
           <button type="button" class="bvs-chip${roundIdx == null ? ' active' : ''}" data-round="">All rounds</button>
           ${g.rounds.map((r, i) => `<button type="button" class="bvs-chip${roundIdx === i ? ' active' : ''}" data-round="${i}">R${r.roundNumber || i + 1}</button>`).join('')}
-        </div>
+        </div>` : ''}
         <div class="bvs-body">${tab === 'you' ? youHTML() : everyoneHTML()}</div>
+        <button type="button" class="bvs-more" aria-expanded="${view.details}">${view.details ? 'Hide details ▴' : 'Show details ▾'}</button>
         <div class="bvs-tip" hidden></div>
       </div>`;
 
     root.querySelector('.bvs-x').addEventListener('click', close);
+    root.querySelector('.bvs-more').addEventListener('click', () => {
+      view.details = !view.details;
+      if (!view.details) view.roundIdx = null;
+      render();
+    });
+    root.querySelectorAll('details[data-acc]').forEach((d) => d.addEventListener('toggle', () => {
+      if (d.open) view.open.add(d.dataset.acc); else view.open.delete(d.dataset.acc);
+    }));
     root.querySelectorAll('.bvs-tab').forEach((b) => b.addEventListener('click', () => { if (b.disabled) return; view.tab = b.dataset.tab; view.animate = true; render(); }));
     root.querySelectorAll('.bvs-chip').forEach((b) => b.addEventListener('click', () => {
       view.roundIdx = b.dataset.round === '' ? null : Number(b.dataset.round);
@@ -145,27 +154,28 @@
     const me = stats.find((p) => p.me) || { kills: 0, deaths: 0, assists: 0, blocks: 0, feats: 0, bestStreak: 0, kd: 0, fired: 0, hits: 0, shotsBlocked: 0, accuracy: null };
     const rank = stats.findIndex((p) => p.me) + 1;
     const arrows = ARROW_MODES.has(g.mode?.mode) || me.blocks > 0;
-    const tiles = [
-      ['Kills', me.kills], ['Deaths', me.deaths], ['Assists', me.assists],
-      ...(arrows ? [['Blocks', me.blocks]] : []),
-      ['Feats', me.feats], ['K/D', me.kd, 1],
-      ...(me.fired ? [['Accuracy', me.accuracy == null ? null : Math.round(me.accuracy * 100), 0, '%']] : []),
-      ['Best streak', me.bestStreak],
-    ];
-    // Even rows: up to 6 in one row, else rows of 4.
-    const cols = tiles.length <= 6 ? tiles.length : 4;
-    let html = `<div class="bvs-tiles" style="grid-template-columns: repeat(${cols}, 1fr)">${tiles.map(([label, v, dec, suffix]) => v == null
-      ? `<div class="bvs-tile"><div class="bvs-tile-num">—</div><div class="bvs-tile-label">${label}</div></div>`
-      : `<div class="bvs-tile"><div class="bvs-tile-num" data-count="${v}" data-dec="${dec || 0}" data-suffix="${suffix || ''}">${dec ? fmt1(v) : v}${suffix || ''}</div><div class="bvs-tile-label">${label}</div></div>`).join('')}</div>`;
+    const acc = me.fired ? ['Accuracy', me.accuracy == null ? null : Math.round(me.accuracy * 100), 0, '%'] : null;
+    // Short first (owner, 2026-11-28): four numbers that matter, the rest on tap.
+    const key = [['Kills', me.kills], ['Deaths', me.deaths], ['K/D', me.kd, 1], acc || ['Assists', me.assists]];
+    let html = tilesHTML(key);
     if (rank > 0 && stats.length > 1) html += `<div class="bvs-rank">${ordinal(rank)} of ${stats.length} in kills, ${esc(scopeLabel())}</div>`;
+    if (!view.details) return html;
 
+    const rest = [
+      ...(acc ? [['Assists', me.assists]] : []),
+      ...(arrows ? [['Blocks', me.blocks]] : []),
+      ...(me.feats ? [['Feats', me.feats]] : []),
+      ['Best streak', me.bestStreak],
+      ...(me.fired ? [['Shots', me.fired], ['Hits', me.hits]] : []),
+    ];
+    html += accordion('numbers', 'All your numbers', tilesHTML(rest));
     if (roundIdx == null && g.rounds.length > 1) {
-      html += section('Kills and deaths by round', columnsChart(H().perRound(g, g.meName)));
+      html += accordion('rounds', 'Kills and deaths by round', columnsChart(H().perRound(g, g.meName)));
     } else {
-      html += section(`Your kills and deaths, ${scopeLabel()}`, momentsList(g.meName));
+      html += accordion('moments', `Your kills and deaths, ${scopeLabel()}`, momentsList(g.meName));
     }
 
-    if (me.fired) html += section(`Your shots (${me.fired})`, shotsBar(me));
+    if (me.fired) html += accordion('shots', `Your shots (${me.fired})`, shotsBar(me));
 
     const mine = [];
     const milestones = [];
@@ -177,16 +187,26 @@
       records.push(...rf.records.filter((f) => f.playerName === g.meName));
     }
     if (mine.length || milestones.length) {
-      html += section(`Feats and milestones (${mine.length + milestones.length})`, `<div class="bvs-medals">${
+      html += accordion('feats', `Feats and milestones (${mine.length + milestones.length})`, `<div class="bvs-medals">${
         [...milestones.map((m) => medalHTML(m.name, m.stat, true)), ...mine.map((f) => medalHTML(featLabel(f), f.stat, false, f.otherName))].join('')
       }</div>`);
-    } else {
-      html += section('Feats and milestones', '<div class="bvs-empty">None this time. Try a 360 kill or a long shot.</div>');
     }
 
     const best = bestMoments(mine, records);
-    if (best.length) html += section('Best moments', `<div class="bvs-best">${best.map(([label, v]) => `<div><span>${esc(label)}</span><strong>${esc(v)}</strong></div>`).join('')}</div>`);
+    if (best.length) html += accordion('best', 'Best moments', `<div class="bvs-best">${best.map(([label, v]) => `<div><span>${esc(label)}</span><strong>${esc(v)}</strong></div>`).join('')}</div>`);
     return html;
+  }
+
+  function tilesHTML(tiles) {
+    const cols = Math.min(4, tiles.length);
+    return `<div class="bvs-tiles" style="grid-template-columns: repeat(${cols}, 1fr)">${tiles.map(([label, v, dec, suffix]) => v == null
+      ? `<div class="bvs-tile"><div class="bvs-tile-num">—</div><div class="bvs-tile-label">${label}</div></div>`
+      : `<div class="bvs-tile"><div class="bvs-tile-num" data-count="${v}" data-dec="${dec || 0}" data-suffix="${suffix || ''}">${dec ? fmt1(v) : v}${suffix || ''}</div><div class="bvs-tile-label">${label}</div></div>`).join('')}</div>`;
+  }
+
+  // A section that opens on tap (one at a time is fine to read).
+  function accordion(id, title, body) {
+    return `<details class="bvs-acc" data-acc="${id}"${view.open.has(id) ? ' open' : ''}><summary>${esc(title)}</summary><div class="bvs-acc-body">${body}</div></details>`;
   }
 
   function medalHTML(label, stat, milestone, otherName) {
@@ -234,15 +254,23 @@
     const order = H().matchStats(g, null).map((p) => p.name);
     const colorOf = new Map(order.slice(0, SERIES.length).map((n, i) => [n, SERIES[i]]));
 
-    let html = section(`Kills, ${scopeLabel()}`, barsChart(stats));
+    // Short first: the plain scoreboard. Charts and the full table on tap.
+    let html = `
+      <table class="bvs-table">
+        <thead><tr><th>Player</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Kills per death">K/D</th><th title="Assists">A</th></tr></thead>
+        <tbody>${stats.map((p) => `<tr class="${p.me ? 'bvs-me' : ''}"><td>${esc(p.name)}${p.me ? ' <span class="bvs-muted">(you)</span>' : ''}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${fmt1(p.kd)}</td><td>${p.assists}</td></tr>`).join('')}</tbody>
+      </table>`;
+    if (!view.details) return html;
+
+    html += accordion('bars', `Kills, ${scopeLabel()}`, barsChart(stats));
     const lineNames = order.filter((n) => colorOf.has(n));
     const tl = H().killTimeline(g, roundIdx, lineNames);
     if (tl.series.some((s) => s.points.length > 2)) {
-      html += section(`Kills over ${roundIdx == null ? 'the match' : 'the round'}`, lineChart(tl, colorOf));
+      html += accordion('line', `Kills over ${roundIdx == null ? 'the match' : 'the round'}`, lineChart(tl, colorOf));
     }
     const arrows = ARROW_MODES.has(g.mode?.mode) || stats.some((p) => p.blocks);
     const shotsCol = stats.some((p) => p.fired);
-    html += section('Scoreboard', `
+    html += accordion('full', 'Full scoreboard', `
       <table class="bvs-table">
         <thead><tr><th>Player</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${arrows ? '<th title="Blocks">B</th>' : ''}<th title="Feats">⭐</th><th title="Kills per death">K/D</th>${shotsCol ? '<th title="Accuracy: hits ÷ shots not stopped by another arrow">Acc</th>' : ''}<th title="Best kill streak">Streak</th></tr></thead>
         <tbody>${stats.map((p) => `<tr class="${p.me ? 'bvs-me' : ''}">
@@ -251,7 +279,7 @@
       </table>`);
     if (lobby.length) {
       const rows = lobby.slice().sort((a, b) => b.kills - a.kills);
-      html += section('This lobby so far', `
+      html += accordion('lobby', 'This lobby so far', `
         <table class="bvs-table">
           <thead><tr><th>Player</th><th>Kills</th><th>Feats</th><th>Blocks</th><th>Best streak</th></tr></thead>
           <tbody>${rows.map((p) => `<tr class="${p.name === g.meName ? 'bvs-me' : ''}"><td>${esc(p.name)}</td><td>${p.kills}</td><td>${p.feats}</td><td>${p.blocks}</td><td>${p.bestStreak}</td></tr>`).join('')}</tbody>
@@ -283,9 +311,6 @@
     return `${legend(parts.map(([l, v, c]) => [`${l} ${v}`, c]))}<svg class="bvs-chart" viewBox="0 0 ${W} ${h}" role="img" aria-label="Shots: hit, blocked, missed">${svg}</svg><div class="bvs-rank">${p.hits} of ${p.fired} arrows hit${acc}</div>`;
   }
 
-  function section(title, body) {
-    return `<section class="bvs-section"><h3>${esc(title)}</h3>${body}</section>`;
-  }
 
   // ── Charts ────────────────────────────────────────────────────────────────
   const W = 560;
@@ -471,7 +496,7 @@
   animation: bvs-fade .2s ease-out both;
 }
 .bvs-card {
-  position: relative; width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto;
+  position: relative; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto;
   background: var(--bv-card); border: 1px solid var(--bv-outline); border-radius: 14px;
   box-shadow: 0 20px 60px rgba(0,0,0,.5); padding: 18px 20px 20px;
   animation: bvs-rise .35s cubic-bezier(.2,1.2,.4,1) both;
@@ -496,6 +521,15 @@
 .bvs-tile-label { font-size: 12px; color: var(--bv-muted); margin-top: 2px; }
 .bvs-rank { font-size: 13px; color: var(--bv-muted); margin-top: 8px; }
 .bvs-section { margin-top: 16px; }
+.bvs-acc { margin-top: 10px; border: 1px solid var(--bv-outline); border-radius: 10px; background: var(--bv-page); }
+.bvs-acc > summary { cursor: pointer; padding: 10px 12px; font-size: 14px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+.bvs-acc > summary::-webkit-details-marker { display: none; }
+.bvs-acc > summary::after { content: '▾'; color: var(--bv-muted); }
+.bvs-acc[open] > summary::after { content: '▴'; }
+.bvs-acc > summary:focus-visible { outline: 2px solid var(--bv-link); outline-offset: 2px; border-radius: 10px; }
+.bvs-acc-body { padding: 0 12px 12px; }
+.bvs-more { display: block; margin: 14px auto 0; background: none; border: none; color: var(--bv-link); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; padding: 6px 10px; }
+.bvs-more:focus-visible { outline: 2px solid var(--bv-link); outline-offset: 2px; border-radius: 6px; }
 .bvs-section h3 { font-size: 14px; font-weight: 600; margin: 0 0 8px; color: var(--bv-text); }
 .bvs-chart { width: 100%; height: auto; display: block; overflow: visible; }
 .bvs-grid { stroke: #34495A; stroke-width: 1; }
