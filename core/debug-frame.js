@@ -88,6 +88,7 @@
         list.push({
           index: i,
           owner: names(p.did),
+          x: round1(p.x), y: round1(p.y),
           speed: round1(speed),
           topSpeed: round1(t.topSpeed),
           xv: round1(p.xv || 0), yv: round1(p.yv || 0),
