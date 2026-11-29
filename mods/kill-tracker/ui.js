@@ -376,6 +376,7 @@
   // saved History (last 100 games on this browser) plus this session's
   // finished games.
   let statsView = { name: null, filter: 'all' };
+  const statsOpen = new Set();
 
   function renderStatsTab() {
     const container = document.getElementById('ktStatsContent');
@@ -409,23 +410,24 @@
       html += '<div class="kt-empty">No games for this filter yet.</div>';
     } else {
       const pctOrDash = (v) => (v == null ? '—' : `${Math.round(v * 100)}%`);
-      const tiles = [
-        ['Games', t.games], ['Wins', t.wins], ['Losses', t.losses], ['Win rate', pctOrDash(t.winRate)],
-        ['K/D', (Math.round(t.kd * 100) / 100).toString()], ['Kills', t.kills],
-        ...(t.fired ? [['Shots', t.fired], ['Hits', t.hits], ['Misses', t.fired - t.hits - t.shotsBlocked], ['Accuracy', pctOrDash(t.accuracy)]] : []),
-        ['Feats', t.feats], ['Best streak', t.bestStreak],
-      ];
-      html += `<div class="kt-tiles">${tiles.map(([l, v]) => `<div class="kt-tile"><div class="kt-tile-num">${esc(v)}</div><div class="kt-tile-label">${l}</div></div>`).join('')}</div>`;
-      if (t.fired) {
-        const missed = t.fired - t.hits - t.shotsBlocked;
-        html += `<div class="kt-note">${t.fired} shots: ${t.hits} hit · ${t.shotsBlocked} blocked by an arrow · ${missed} missed. Blocked arrows are neither a hit nor a miss, and accuracy leaves them out.</div>`;
-      }
+      const tilesHTML = (tiles) => `<div class="kt-tiles">${tiles.map(([l, v]) => `<div class="kt-tile"><div class="kt-tile-num">${esc(v)}</div><div class="kt-tile-label">${l}</div></div>`).join('')}</div>`;
+      // Short first: four numbers and your recent form; the rest on tap.
+      const kd = (Math.round(t.kd * 100) / 100).toString();
+      html += tilesHTML([['Wins', t.wins], ['Losses', t.losses], ['K/D', kd], t.fired ? ['Accuracy', pctOrDash(t.accuracy)] : ['Win rate', pctOrDash(t.winRate)]]);
       // Form: the last 10 results, newest first (letters, not color alone).
       const form = used.slice(0, 10).filter((u) => u.result != null);
       if (form.length) {
         html += `<div class="kt-section-label">Last ${form.length} results</div><div class="kt-form">${form.map((u) => `<span class="kt-form-${u.result ? 'w' : 'l'}" title="${u.result ? 'Win' : 'Loss'}">${u.result ? 'W' : 'L'}</span>`).join('')}</div>`;
       }
-      html += '<div class="kt-section-label">Recent games</div><div class="kt-list">';
+      const more = [
+        ['Games', t.games], ...(t.fired ? [['Win rate', pctOrDash(t.winRate)]] : []), ['Kills', t.kills], ['Deaths', t.deaths],
+        ...(t.fired ? [['Shots', t.fired], ['Hits', t.hits], ['Misses', t.fired - t.hits - t.shotsBlocked]] : []),
+        ...(t.feats ? [['Feats', t.feats]] : []), ['Best streak', t.bestStreak],
+      ];
+      let moreBody = tilesHTML(more);
+      if (t.fired) moreBody += `<div class="kt-note">Arrows stopped by another arrow are neither a hit nor a miss (${t.shotsBlocked} so far), and accuracy leaves them out.</div>`;
+      html += `<details class="kt-acc" data-acc="more"${statsOpen.has('more') ? ' open' : ''}><summary>More numbers</summary><div class="kt-acc-body">${moreBody}</div></details>`;
+      html += `<details class="kt-acc" data-acc="recent"${statsOpen.has('recent') ? ' open' : ''}><summary>Recent games</summary><div class="kt-acc-body"><div class="kt-list">`;
       for (const u of used.slice(0, 15)) {
         const g = u.g;
         const others = (g.participants || []).filter((n) => n !== statsView.name);
@@ -439,11 +441,14 @@
             <span class="kt-chevron" aria-hidden="true">›</span>
           </button>`;
       }
-      html += '</div>';
-      html += '<div class="kt-note">From your last 100 saved games on this browser.</div>';
+      html += '</div></div></details>';
+      html += '<div class="kt-note">From your last 100 games on this browser.</div>';
     }
 
     container.innerHTML = html;
+    container.querySelectorAll('details[data-acc]').forEach((d) => d.addEventListener('toggle', () => {
+      if (d.open) statsOpen.add(d.dataset.acc); else statsOpen.delete(d.dataset.acc);
+    }));
     container.querySelectorAll('[data-name]').forEach((b) => b.addEventListener('click', () => { statsView.name = b.dataset.name; renderStatsTab(); }));
     container.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { statsView.filter = b.dataset.filter; renderStatsTab(); }));
     container.querySelectorAll('[data-summary]').forEach((b) => b.addEventListener('click', () => {
@@ -586,22 +591,33 @@
       const withBlocks = ARROW_MODES.has(g.mode?.mode) || stats.some((p) => p.blocks);
       const withFeats = stats.some((p) => p.feats);
       const withAcc = stats.some((p) => p.fired);
+      // Short first: K / D / K/D / A. Blocks, feats and shots on tap.
       html += `
         <table class="kt-table kt-table--game">
-          <thead><tr><th class="kt-th-player">Player</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${withBlocks ? '<th title="Blocks">B</th>' : ''}${withFeats ? '<th title="Feats">⭐</th>' : ''}${withAcc ? '<th title="Arrows fired (hover a number for blocked)">Shots</th><th title="Arrows that touched an enemy">Hit</th><th title="Arrows that reached no one and weren\'t stopped by another arrow">Miss</th><th title="Accuracy: hits ÷ shots not stopped by another arrow">Acc</th>' : ''}</tr></thead>
-          <tbody>${stats.map((p) => `<tr>
+          <thead><tr><th class="kt-th-player">Player</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Kills per death">K/D</th><th title="Assists">A</th></tr></thead>
+          <tbody>${stats.map((p) => `<tr class="${p.name === g.meName ? 'kt-me' : ''}">
             <td class="kt-td-player">${esc(p.name)}</td>
             <td class="kt-td-k">${p.kills}</td>
             <td class="kt-td-d">${p.deaths}</td>
+            <td class="kt-td-kd">${kdText(p.kills, p.deaths)}</td>
             <td class="kt-td-a">${p.assists}</td>
-            ${withBlocks ? `<td class="kt-td-b">${p.blocks}</td>` : ''}
-            ${withFeats ? `<td class="kt-td-f">${p.feats}</td>` : ''}
-            ${withAcc ? `<td class="kt-td-num" title="${p.fired} shots: ${p.hits} hit · ${p.shotsBlocked} blocked by an arrow · ${p.fired - p.hits - p.shotsBlocked} missed">${p.fired}</td><td class="kt-td-num">${p.hits}</td><td class="kt-td-num">${p.fired - p.hits - p.shotsBlocked}</td><td class="kt-td-acc">${History.pct(p.accuracy)}</td>` : ''}
           </tr>`).join('')}</tbody>
         </table>`;
+      if (withBlocks || withFeats || withAcc) {
+        html += `<details class="kt-acc"><summary>More stats</summary><div class="kt-acc-body">
+          <table class="kt-table">
+            <thead><tr><th class="kt-th-player">Player</th>${withBlocks ? '<th title="Arrows you stopped with your own">Blocks</th>' : ''}${withFeats ? '<th title="Feats">⭐</th>' : ''}${withAcc ? '<th title="Arrows fired">Shots</th><th title="Arrows that touched an enemy">Hit</th><th title="Arrows that reached no one">Miss</th><th title="Hits ÷ shots not stopped by another arrow">Acc</th>' : ''}</tr></thead>
+            <tbody>${stats.map((p) => `<tr>
+              <td class="kt-td-player">${esc(p.name)}</td>
+              ${withBlocks ? `<td>${p.blocks}</td>` : ''}
+              ${withFeats ? `<td>${p.feats}</td>` : ''}
+              ${withAcc ? `<td title="${p.fired} shots: ${p.hits} hit · ${p.shotsBlocked} blocked by an arrow · ${p.fired - p.hits - p.shotsBlocked} missed">${p.fired}</td><td>${p.hits}</td><td>${p.fired - p.hits - p.shotsBlocked}</td><td>${History.pct(p.accuracy)}</td>` : ''}
+            </tr>`).join('')}</tbody>
+          </table></div></details>`;
+      }
     }
 
-    html += '<div class="kt-list">';
+    html += '<div class="kt-section-label">Rounds</div><div class="kt-list">';
     g.rounds.forEach((r, i) => {
       const { kills, assists, blocks, feats } = History.countRound(r);
       html += `
@@ -773,6 +789,13 @@
 .kt-more { display: block; margin: 10px auto 0; background: none; border: none; color: var(--bv-link); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; padding: 4px 8px; }
 .kt-more:focus-visible { outline: 2px solid var(--bv-link); outline-offset: 2px; border-radius: 6px; }
 .kt-table--more { margin-top: 6px; }
+.kt-acc { margin-top: 8px; border: 1px solid var(--bv-outline); border-radius: 10px; background: var(--bv-thumb); }
+.kt-acc > summary { cursor: pointer; padding: 9px 12px; font-size: 14px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; }
+.kt-acc > summary::-webkit-details-marker { display: none; }
+.kt-acc > summary::after { content: '▾'; color: var(--bv-muted); }
+.kt-acc[open] > summary::after { content: '▴'; }
+.kt-acc > summary:focus-visible { outline: 2px solid var(--bv-link); outline-offset: 2px; border-radius: 10px; }
+.kt-acc-body { padding: 0 10px 10px; }
 .kt-btn--icon { min-width: 30px; padding: 3px 0; font-size: 15px; line-height: 1; }
 .kt-btn.active { background: var(--bv-selected); border-color: var(--bv-link); }
 .kt-switches { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
