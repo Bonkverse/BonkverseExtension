@@ -70,6 +70,16 @@
           shooterName: b.shooterName,
           targetName: b.targetName,
         })),
+        feats: (r.feats || []).map((f) => ({
+          key: f.key,
+          name: f.name,
+          step: f.step,
+          playerName: f.playerName,
+          otherName: f.otherName ?? null,
+          parts: f.parts ? f.parts.slice() : null,
+          value: f.value ?? null,
+          record: !!f.record,
+        })),
       })),
     };
   }
@@ -94,7 +104,8 @@
       kills++;
       assists += (k.assisterNames || []).length;
     }
-    return { kills, assists, blocks: (r.blocks || []).length };
+    const feats = (r.feats || []).filter((f) => !f.record && !(f.parts == null && partOfCombo(r, f))).length;
+    return { kills, assists, blocks: (r.blocks || []).length, feats };
   }
 
   function totalKills(g) {
@@ -105,6 +116,24 @@
     return g.rounds.reduce((s, r) => s + countRound(r).assists, 0);
   }
 
+  // A trick-kill part that a combo on the same kill already counts.
+  function partOfCombo(r, f) {
+    return (r.feats || []).some((c) => c.key === 'trick_combo' && c.step === f.step && c.playerName === f.playerName && (c.parts || []).includes(f.key));
+  }
+
+  /** Feats to show for a round: combos replace their parts; records apart. */
+  function roundFeats(r) {
+    const all = r.feats || [];
+    return {
+      moments: all.filter((f) => !f.record && !(f.key !== 'trick_combo' && partOfCombo(r, f))),
+      records: all.filter((f) => f.record),
+    };
+  }
+
+  function totalFeats(g) {
+    return g.rounds.reduce((s, r) => s + countRound(r).feats, 0);
+  }
+
   function totalBlocks(g) {
     return g.rounds.reduce((s, r) => s + countRound(r).blocks, 0);
   }
@@ -113,7 +142,7 @@
   function playerStats(g) {
     const by = new Map();
     const row = (name) => {
-      if (!by.has(name)) by.set(name, { name, kills: 0, deaths: 0, assists: 0, blocks: 0 });
+      if (!by.has(name)) by.set(name, { name, kills: 0, deaths: 0, assists: 0, blocks: 0, feats: 0 });
       return by.get(name);
     };
     for (const r of g.rounds) {
@@ -124,6 +153,7 @@
         for (const a of k.assisterNames || []) row(a).assists++;
       }
       for (const b of r.blocks || []) if (b.blockerName) row(b.blockerName).blocks++;
+      for (const f of roundFeats(r).moments) if (f.playerName) row(f.playerName).feats++;
     }
     return [...by.values()].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.assists - a.assists || a.name.localeCompare(b.name));
   }
@@ -131,6 +161,6 @@
   return {
     STORAGE_KEY, MAX_GAMES, VERSION,
     isFinished, roundState, snapshotGame, mergeHistory,
-    countRound, totalKills, totalAssists, totalBlocks, playerStats,
+    countRound, totalKills, totalAssists, totalBlocks, totalFeats, roundFeats, playerStats,
   };
 });

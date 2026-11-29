@@ -36,6 +36,7 @@
   }
 
   const ARROW_MODES = new Set(['ar', 'ard']);
+  const FEAT_PART_NAMES = { kill_360: '360 kill', wall_bounce: 'wall bounce', long_range: 'long range', from_grave: 'from the grave' };
   const MODE_NAMES = { b: 'Classic', bs: 'Simple', ar: 'Arrows', ard: 'Death Arrows', sp: 'Grapple', v: 'VTOL', f: 'Football' };
   function modeName(mode) {
     if (!mode || !mode.mode) return '';
@@ -131,6 +132,10 @@
     const raw = entry.raw;
     if (entry.kind === 'clash') {
       addFeedRow('clash', '🏹', entry.msg);
+      return;
+    }
+    if (entry.kind === 'feat') {
+      addFeedRow('feat', '⭐', entry.msg);
       return;
     }
     if (entry.kind === 'block' && raw) {
@@ -282,8 +287,9 @@
     const kills = History.totalKills(g);
     const assists = History.totalAssists(g);
     const blocks = History.totalBlocks(g);
+    const feats = History.totalFeats(g);
     const scores = g.finalScores.map((s) => `${esc(s.name)}: ${s.score}`).join(' · ');
-    const meta = [modeName(g.mode), plural(g.rounds.length, 'round'), plural(kills, 'kill'), assists ? plural(assists, 'assist') : '', blocks ? plural(blocks, 'block') : '']
+    const meta = [modeName(g.mode), plural(g.rounds.length, 'round'), plural(kills, 'kill'), assists ? plural(assists, 'assist') : '', blocks ? plural(blocks, 'block') : '', feats ? plural(feats, 'feat') : '']
       .filter(Boolean).join(' · ');
     return `
       <button type="button" class="kt-row" data-game="${esc(g.id)}">
@@ -377,26 +383,28 @@
     }
     if (stats.length) {
       const withBlocks = ARROW_MODES.has(g.mode?.mode) || stats.some((p) => p.blocks);
+      const withFeats = stats.some((p) => p.feats);
       html += `
         <table class="kt-table kt-table--game">
-          <thead><tr><th class="kt-th-player">Player</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${withBlocks ? '<th title="Blocks">B</th>' : ''}</tr></thead>
+          <thead><tr><th class="kt-th-player">Player</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${withBlocks ? '<th title="Blocks">B</th>' : ''}${withFeats ? '<th title="Feats">⭐</th>' : ''}</tr></thead>
           <tbody>${stats.map((p) => `<tr>
             <td class="kt-td-player">${esc(p.name)}</td>
             <td class="kt-td-k">${p.kills}</td>
             <td class="kt-td-d">${p.deaths}</td>
             <td class="kt-td-a">${p.assists}</td>
             ${withBlocks ? `<td class="kt-td-b">${p.blocks}</td>` : ''}
+            ${withFeats ? `<td class="kt-td-f">${p.feats}</td>` : ''}
           </tr>`).join('')}</tbody>
         </table>`;
     }
 
     html += '<div class="kt-list">';
     g.rounds.forEach((r, i) => {
-      const { kills, assists, blocks } = History.countRound(r);
+      const { kills, assists, blocks, feats } = History.countRound(r);
       html += `
         <button type="button" class="kt-row" data-round="${i}">
           <span class="kt-row-top"><span class="kt-row-label">Round ${r.roundNumber}</span>${roundStatusHTML(r)}</span>
-          <span class="kt-row-bottom"><span class="kt-muted">${plural(kills, 'kill')}${assists ? ' · ' + plural(assists, 'assist') : ''}${blocks ? ' · ' + plural(blocks, 'block') : ''}</span></span>
+          <span class="kt-row-bottom"><span class="kt-muted">${plural(kills, 'kill')}${assists ? ' · ' + plural(assists, 'assist') : ''}${blocks ? ' · ' + plural(blocks, 'block') : ''}${feats ? ' · ' + plural(feats, 'feat') : ''}</span></span>
           <span class="kt-chevron" aria-hidden="true">›</span>
         </button>`;
     });
@@ -426,7 +434,11 @@
     html += `<div class="kt-banner">${banner}</div>`;
 
     const blocks = r.blocks || [];
-    if (!r.kills.length && !blocks.length) {
+    const { moments, records } = History.roundFeats(r);
+    if (records.length) {
+      html += `<div class="kt-records">${records.map((f) => `<span>${esc(f.name)} <strong>${Number(f.value).toFixed(1)} m/s</strong> ${esc(f.playerName)}</span>`).join('')}</div>`;
+    }
+    if (!r.kills.length && !blocks.length && !moments.length) {
       html += '<div class="kt-empty">No kills this round.</div>';
     } else {
       html += '<ol class="kt-kills">';
@@ -438,6 +450,13 @@
         html += k.killerName
           ? `<li class="kt-kill kt-kill--kill"><span aria-hidden="true">⚔️</span><span><strong class="kt-kill-actor">${esc(k.killerName)}</strong> killed <span class="kt-kill-victim">${esc(k.victimName)}</span>${assist}${cause}</span></li>`
           : `<li class="kt-kill kt-kill--death"><span aria-hidden="true">💀</span><span><span class="kt-kill-victim">${esc(k.victimName)}</span> died${cause}</span></li>`;
+      }
+      for (const f of moments) {
+        const text = f.key === 'trick_combo' && f.parts
+          ? `${esc(f.name)}: ${f.parts.map((k) => esc(FEAT_PART_NAMES[k] || k)).join(' + ')}`
+          : esc(f.name);
+        const on = f.otherName ? ` <span class="kt-kill-cause">on ${esc(f.otherName)}</span>` : '';
+        html += `<li class="kt-kill kt-kill--feat"><span aria-hidden="true">⭐</span><span><strong>${esc(f.playerName)}</strong> ${text}${on}</span></li>`;
       }
       for (const b of blocks) {
         const forWhom = b.targetName && b.targetName !== b.blockerName ? ` for ${esc(b.targetName)}` : '';
@@ -623,6 +642,10 @@
 .kt-td-d { font-weight: 700; color: var(--bv-danger); }
 .kt-td-a { font-weight: 700; color: var(--bv-gold); }
 .kt-td-b { font-weight: 700; }
+.kt-td-f { font-weight: 700; color: var(--bv-gold); }
+.kt-kill--feat { background: var(--bv-selected); }
+.kt-records { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 10px; color: var(--bv-muted); font-size: 12px; }
+.kt-records strong { color: var(--bv-text); }
 .kt-table--game { margin-bottom: 12px; }
 .kt-td-kd { color: var(--bv-muted); font-size: 13px; }
 
@@ -733,6 +756,8 @@
 .kt-feed-row--assist { border-left-color: var(--bv-gold); color: var(--bv-gold); margin-top: -2px; }
 .kt-feed-row--assist .kt-feed-text { white-space: normal; }
 .kt-feed-row--block { border-left-color: var(--bv-text); }
+.kt-feed-row--feat { border-left-color: var(--bv-gold); background: var(--bv-selected); }
+.kt-feed-row--feat .kt-feed-text { white-space: normal; }
 .kt-feed-row--clash { border-left-color: var(--bv-muted); color: var(--bv-muted); }
 .kt-feed-row.kt-feed-out { opacity: 0; transform: translateX(12px); }
 @keyframes ktFeedIn {

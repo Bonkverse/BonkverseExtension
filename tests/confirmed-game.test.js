@@ -232,3 +232,29 @@ test("debug frames are sent only while the overlay is on", () => {
   assert.equal(f.blockRange, 6);
   assert.ok(g.win.top.messages.some((m) => m.data.event === "debugFrame"), "frames reach the main page");
 });
+
+test("feats: one toast for a trick combo, confirmed once, saved in the round", () => {
+  const g = playedGame();
+  const kt = g.win.top.bonkKillTracker;
+  const settings = { map: {}, gt: 2, wl: 3, q: false, tl: false, tea: false, ga: "b", mo: "ard", bal: [] };
+  const disc = (x, da = 0) => ({ x, y: 0, xv: 0, yv: 0, da, team: 1 });
+  const steps = [];
+  let n = 600;
+  const push = (state, extra = {}) => steps.push({ step: n++, state: { rc: 1, fte: -1, lscr: -1, scores: [], discDeaths: [], ...state }, settings, extra: { bumps: [], arrowHits: [], arrowClashes: [], arrowWalls: [], ...extra } });
+  // Ana spins her bow a full turn, fires, the arrow bounces off a wall and kills Ben 30 m away.
+  for (let a = 0; a <= 360; a += 30) push({ discs: { 0: disc(0, a % 360), 1: disc(40), 2: disc(20) } });
+  push({ discs: { 0: disc(0), 1: disc(40), 2: disc(20) }, projectiles: [{ type: "arrow", did: 0, x: 1, y: 0, xv: 30, yv: 0, fte: 150 }] });
+  push({ discs: { 0: disc(0), 1: disc(40), 2: disc(20) }, projectiles: [{ type: "arrow", did: 0, x: 31, y: 0, xv: 30, yv: 0, fte: 149 }] }, { arrowWalls: [{ arrow: 0 }] });
+  push({ discs: { 0: disc(0), 2: disc(20) }, projectiles: [], discDeaths: [{ i: 1, f: 0, m: 1 }] }, { arrowHits: [{ shooter: 0, victim: 1, arrow: 0 }] });
+  const before = kt.pendingFeedEvents.length;
+  for (const s of steps) kt.onHeadStep(s);
+  const toasts = kt.pendingFeedEvents.slice(before).filter((e) => e.kind === "feat");
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0].msg, /^Ana · Triple trick: 360 kill \+ wall bounce \+ long range$/);
+  for (const s of steps) kt.onConfirmedStep(s);
+  const round = kt._currentRound;
+  assert.ok(round.feats.length >= 4);
+  assert.ok(round.feats.every((f) => f.confirmed), "all confirmed, none duplicated");
+  assert.equal(kt.feats[0], 4, "3 parts + the combo");
+  assert.equal(kt.pendingFeedEvents.slice(before).filter((e) => e.kind === "feat").length, 1, "no second toast on confirmation");
+});
