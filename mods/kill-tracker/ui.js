@@ -37,6 +37,19 @@
 
   const ARROW_MODES = new Set(['ar', 'ard']);
   const FEAT_PART_NAMES = { kill_360: '360 kill', wall_bounce: 'wall bounce', pad_shot: 'pad shot', pad_boost: 'pad boost', long_range: 'long range', from_grave: 'from the grave' };
+  // Same wording as core/feats.js featLabel (that file runs in the game frame).
+  function featDetail(key, f) {
+    if (key === 'long_range' && f.distance) return ` ${Math.round(f.distance)} m`;
+    if (key === 'kill_360' && f.spin) return ` (${Math.abs(f.spin)}°)`;
+    if (key === 'wall_bounce' && f.bounces > 1) return ` ×${f.bounces}`;
+    if (key === 'pad_shot' && f.pads > 1) return ` ×${f.pads}`;
+    return '';
+  }
+  function featLabel(f) {
+    if (f.key === 'trick_combo' && f.parts) return `${f.name}: ${f.parts.map((k) => (FEAT_PART_NAMES[k] || k) + featDetail(k, f)).join(' + ')}`;
+    const d = featDetail(f.key, f).trim();
+    return d ? `${f.name} · ${d}` : f.name;
+  }
   const MODE_NAMES = { b: 'Classic', bs: 'Simple', ar: 'Arrows', ard: 'Death Arrows', sp: 'Grapple', v: 'VTOL', f: 'Football' };
   function modeName(mode) {
     if (!mode || !mode.mode) return '';
@@ -452,9 +465,7 @@
           : `<li class="kt-kill kt-kill--death"><span aria-hidden="true">💀</span><span><span class="kt-kill-victim">${esc(k.victimName)}</span> died${cause}</span></li>`;
       }
       for (const f of moments) {
-        const text = f.key === 'trick_combo' && f.parts
-          ? `${esc(f.name)}: ${f.parts.map((k) => esc(FEAT_PART_NAMES[k] || k)).join(' + ')}`
-          : esc(f.name);
+        const text = esc(featLabel(f));
         const on = f.otherName ? ` <span class="kt-kill-cause">on ${esc(f.otherName)}</span>` : '';
         html += `<li class="kt-kill kt-kill--feat"><span aria-hidden="true">⭐</span><span><strong>${esc(f.playerName)}</strong> ${text}${on}</span></li>`;
       }

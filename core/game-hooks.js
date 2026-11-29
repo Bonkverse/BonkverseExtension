@@ -464,7 +464,7 @@
           player: f.player, playerName: this.getName(f.player),
           other: f.other ?? null, otherName: f.other != null ? this.getName(f.other) : null,
           level: f.level ?? null, parts: f.parts || null, value: f.value ?? null,
-          record: !!f.record, spin: f.spin ?? null, bounces: f.bounces ?? null, distance: f.distance ?? null,
+          record: !!f.record, spin: f.spin ?? null, bounces: f.bounces ?? null, distance: f.distance ?? null, pads: f.pads ?? null,
         };
       },
 
@@ -524,11 +524,10 @@
         for (const [player, fs] of byPlayer) {
           const name = this.getName(player);
           const combo = fs.find((f) => f.key === 'trick_combo');
-          const parts = combo ? combo.parts.map((k) => featsApi.partName(k)) : null;
           const others = fs.filter((f) => !(combo && (f.key === 'trick_combo' || combo.parts.includes(f.key))));
           const texts = [];
-          if (combo) texts.push(`${combo.name}: ${parts.join(' + ')}`);
-          for (const f of others) texts.push(f.name);
+          if (combo) texts.push(featsApi.featLabel(combo));
+          for (const f of others) texts.push(featsApi.featLabel(f));
           const msg = `${name} · ${texts.join(' · ')}`;
           this.pendingFeedEvents.push({ kind: 'feat', icon: '⭐', msg, raw: { player, playerName: name, texts } });
           bvLog('KILL', `feat: ${msg}`);

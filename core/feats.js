@@ -10,11 +10,12 @@
  * and, later, fetched from Bonkverse (RFC-0007 5.13 layer 2).
  *
  * What it tracks, from bonk's state (see game-detector.js for the sources):
- *   - Each player's net bow rotation since their last shot (disc.da, degrees,
- *     unwrapped step to step). An arrow remembers the rotation behind it.
+ *   - Each player's bow rotation (disc.da, degrees, unwrapped step to step).
+ *     An arrow remembers the most the bow turned one way in the 1.5 s
+ *     before it was fired.
  *   - Each arrow from the step it appears, by its stable index: shooter, fire
  *     point, launch speed, aim rotation, platform bounces (arrow-on-platform
- *     contacts from the side channel).
+ *     contacts from the side channel that really turned the arrow).
  *   - Deaths per player (from the step), kills per player (multi-kill),
  *     assists per round (playmaker), who is alive per team (clutch).
  *
@@ -36,15 +37,26 @@
   const ARROW_MODES = new Set(['ar', 'ard']);
 
   // Thresholds marked "start" in RFC-0007 5.14 are first guesses to tune.
+  // Version 2 (owner, 2026-11-28): feats fired on most kills, so each one is
+  // harder: the spin must happen just before the shot, a bounce must really
+  // turn the arrow, long range scales with the map, and the windows are
+  // shorter.
   const DEFAULT_FEAT_RULES = {
-    version: 1,
-    multiKillWindow: 90,     // steps (3 s): kills by one player this close together chain
-    longRange: 25,           // m: straight-line distance from where the arrow was fired
-    spin: 360,               // degrees of net bow rotation between shots for a 360 kill
+    version: 2,
+    multiKillWindow: 60,     // steps (2 s): a kill this soon after your last one chains
+    longRange: 0.6,          // share of the map's width the arrow covered, fire point to kill
+    longRangeMin: 30,        // m: and never less than this, whatever the map
+    spin: 360,               // degrees the bow turned in one direction...
+    spinWindow: 45,          // ...within this many steps (1.5 s) before the shot
+    bounceTurn: 30,          // degrees: a platform contact must turn the arrow this much
+    bounceMinSpeed: 10,      // m/s: and the arrow must still be flying after it
     playmakerAssists: 3,     // assists in one round
     padBounciness: 1.0,      // a platform bouncier than this (restitution) is a bounce pad
-    padBoostWindow: 60,      // steps (2 s): a kill this soon after you bounced off a pad
+    padBoostWindow: 30,      // steps (1 s): a kill this soon after you bounced off a pad,
+                             //   without landing on anything else in between
   };
+
+  const MAP_WIDTH_PX = 730;  // bonk shows the whole map: 730 × 500 px
 
   const NAMES = {
     multi_kill: ['', '', 'Double kill', 'Triple kill', 'Quad kill'],
@@ -64,8 +76,29 @@
 
   // Short names for trick parts inside a combo ("360 kill + wall bounce").
   const PART_NAMES = { kill_360: '360 kill', wall_bounce: 'wall bounce', pad_shot: 'pad shot', pad_boost: 'pad boost', long_range: 'long range', from_grave: 'from the grave' };
-  function partName(key) {
-    return PART_NAMES[key] || key;
+  // With the measurement when the feat has one: "long range 41 m",
+  // "360 kill (420°)", "wall bounce ×2".
+  function partName(key, f) {
+    const base = PART_NAMES[key] || key;
+    return f ? base + detailOf(key, f) : base;
+  }
+
+  function detailOf(key, f) {
+    if (!f) return '';
+    if (key === 'long_range' && f.distance) return ` ${Math.round(f.distance)} m`;
+    if (key === 'kill_360' && f.spin) return ` (${Math.abs(f.spin)}°)`;
+    if (key === 'wall_bounce' && f.bounces > 1) return ` ×${f.bounces}`;
+    if (key === 'pad_shot' && f.pads > 1) return ` ×${f.pads}`;
+    return '';
+  }
+
+  /** A feat's name with its measurement: "Long-range kill · 41 m". */
+  function featLabel(f) {
+    if (!f) return '';
+    const name = f.name || featName(f.key, f.level);
+    if (f.key === 'trick_combo' && f.parts) return `${name}: ${f.parts.map((k) => partName(k, f)).join(' + ')}`;
+    const d = detailOf(f.key, f).trim();
+    return d ? `${name} · ${d}` : name;
   }
 
   function featName(key, level) {
@@ -95,9 +128,10 @@
   function createFeatDetector(opts = {}) {
     const rules = { ...DEFAULT_FEAT_RULES, ...(opts.rules || {}) };
 
-    let aim = new Map();        // player → { last: da, rot: net degrees since last shot }
-    let arrows = new Map();     // index → { did, firedStep, x0, y0, speed, rot, bounces, pads }
+    let aim = new Map();        // player → { last: da, cum: unwrapped degrees, hist: [cum, last spinWindow steps] }
+    let arrows = new Map();     // index → { did, firedStep, x0, y0, speed, rot, bounces, pads, hits }
     let lastPad = new Map();    // player → step they last bounced off a pad
+    let lastLand = new Map();   // player → step they last touched a platform that isn't a pad
     let deaths = new Map();     // player → [steps] (this game)
     let recentKills = new Map();// player → [steps]
     let roundAssists = new Map();
@@ -111,6 +145,7 @@
       aim = new Map();
       arrows = new Map();
       lastPad = new Map();
+      lastLand = new Map();
       deaths = new Map();
       recentKills = new Map();
       newRound(null);
@@ -128,6 +163,21 @@
 
     function teamOf(state, id) {
       return state?.discs?.[id]?.team ?? prev?.discs?.[id]?.team ?? state?.players?.[id]?.team ?? null;
+    }
+
+    // Long range scales with the map: a share of its width, in meters.
+    function longRangeOf(state) {
+      const ppm = state?.physics?.ppm;
+      const width = ppm > 0 ? MAP_WIDTH_PX / ppm : 0;
+      return Math.max(rules.longRangeMin, rules.longRange * width);
+    }
+
+    function turned(h, now) {
+      const s0 = Math.hypot(h.xv, h.yv);
+      const s1 = Math.hypot(now.xv || 0, now.yv || 0);
+      if (s0 < 1e-6 || s1 < rules.bounceMinSpeed) return false;
+      const cos = (h.xv * (now.xv || 0) + h.yv * (now.yv || 0)) / (s0 * s1);
+      return Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI >= rules.bounceTurn;
     }
 
     function feat(list, key, player, step, extra = {}) {
@@ -153,13 +203,24 @@
       // ── Aim rotation, every step ─────────────────────────────────────
       eachDisc(state, (id, d) => {
         if (d.da == null) return;
-        const a = aim.get(id);
-        if (!a) aim.set(id, { last: d.da, rot: 0 });
+        let a = aim.get(id);
+        if (!a) aim.set(id, (a = { last: d.da, cum: 0, hist: [] }));
         else {
-          a.rot += angleDelta(a.last, d.da);
+          a.cum += angleDelta(a.last, d.da);
           a.last = d.da;
         }
+        a.hist.push(a.cum);
+        if (a.hist.length > rules.spinWindow + 1) a.hist.shift();
       });
+      // The most the bow turned one way in the last spinWindow steps, signed.
+      const recentSpin = (a) => {
+        let best = 0;
+        for (const h of a.hist) {
+          const d = a.cum - h;
+          if (Math.abs(d) > Math.abs(best)) best = d;
+        }
+        return best;
+      };
 
       // ── Arrows: new ones (fire point, launch speed, spin behind them) ─
       const projectiles = state.projectiles || [];
@@ -173,8 +234,8 @@
         if (t && t.did === p.did && Math.abs(t.firedStep - firedStep) <= 1) continue;
         const a = aim.get(p.did);
         const speed = Math.hypot(p.xv || 0, p.yv || 0);
-        arrows.set(i, { did: p.did, firedStep, x0: p.x, y0: p.y, speed, rot: a ? a.rot : 0, bounces: 0, pads: 0 });
-        if (a) a.rot = 0;
+        arrows.set(i, { did: p.did, firedStep, x0: p.x, y0: p.y, speed, rot: a ? recentSpin(a) : 0, bounces: 0, pads: 0, hits: [] });
+        if (a) a.hist = [a.cum]; // the next shot needs its own spin
         if (arrowMode && (!record.fastestArrow || speed > record.fastestArrow.value)) {
           record.fastestArrow = { player: p.did, value: Math.round(speed * 10) / 10 };
         }
@@ -183,18 +244,36 @@
       // arrow that kills is usually gone from the state on that step.)
 
       // Platform bounces (arrayID = index in the state this step started from).
+      // A touch only counts once it has really turned the arrow (bounceTurn)
+      // and the arrow is still flying: an arrow skimming or sliding along the
+      // floor isn't a bounce shot. The turn is checked on the contact step
+      // and the next (the solver can settle a step late).
       const isPad = (re) => re != null && re > rules.padBounciness;
-      const bounced = new Set();
+      const touched = new Set();
       for (const w of extra.arrowWalls || []) {
-        if (w.arrow == null || bounced.has(w.arrow)) continue;
-        bounced.add(w.arrow);
+        if (w.arrow == null || touched.has(w.arrow)) continue;
+        touched.add(w.arrow);
         const t = arrows.get(w.arrow);
-        if (!t) continue;
-        if (isPad(w.re)) t.pads++;
-        else t.bounces++;
+        const before = prev?.projectiles?.[w.arrow];
+        if (!t || !before) continue;
+        t.hits.push({ step: n, pad: isPad(w.re), xv: before.xv || 0, yv: before.yv || 0 });
+      }
+      for (const [i, t] of arrows) {
+        if (!t.hits.length) continue;
+        const now = projectiles[i];
+        t.hits = t.hits.filter((h) => {
+          if (now && now.did === t.did && turned(h, now)) {
+            if (h.pad) t.pads++;
+            else t.bounces++;
+            return false;
+          }
+          return n - h.step < 1; // one more step to settle, then drop it
+        });
       }
       for (const w of extra.discWalls || []) {
-        if (w.disc != null && isPad(w.re)) lastPad.set(w.disc, n);
+        if (w.disc == null) continue;
+        if (isPad(w.re)) lastPad.set(w.disc, n);
+        else lastLand.set(w.disc, n);
       }
 
       // Top speed this round.
@@ -212,8 +291,9 @@
         if (ev.type !== 'kill') continue;
         const killer = ev.killer;
 
-        // Multi-kill: kills by one player within the window chain.
-        const ks = (recentKills.get(killer) || []).filter((s) => n - s <= rules.multiKillWindow);
+        // Multi-kill: each kill within the window of the one before chains.
+        const prevKills = recentKills.get(killer) || [];
+        const ks = prevKills.length && n - prevKills[prevKills.length - 1] <= rules.multiKillWindow ? prevKills : [];
         ks.push(n);
         recentKills.set(killer, ks);
         if (ks.length >= 2) feat(out, 'multi_kill', killer, n, { level: ks.length, other: ev.victim });
@@ -231,7 +311,8 @@
         // Trick kills: a pad boost (any kill), and the killing arrow's tricks.
         const parts = [];
         const padAt = lastPad.get(killer);
-        if (padAt != null && n - padAt <= rules.padBoostWindow) parts.push('pad_boost');
+        const landAt = lastLand.get(killer);
+        if (padAt != null && n - padAt <= rules.padBoostWindow && !(landAt > padAt)) parts.push('pad_boost');
         const t = ev.via === 'arrow' && ev.arrow != null ? arrows.get(ev.arrow) : null;
         let dist = 0;
         if (t && t.did === killer) {
@@ -240,7 +321,7 @@
           if (t.pads > 0) parts.push('pad_shot');
           const at = prev?.projectiles?.[ev.arrow] || state.projectiles?.[ev.arrow];
           dist = at ? Math.hypot(at.x - t.x0, at.y - t.y0) : 0;
-          if (dist >= rules.longRange) parts.push('long_range');
+          if (dist >= longRangeOf(state)) parts.push('long_range');
           const died = (deaths.get(killer) || []).some((s) => s >= t.firedStep && s <= n) && !(state.discs && state.discs[killer]);
           if (died) parts.push('from_grave');
         }
@@ -298,5 +379,5 @@
     return { step, reset, rules };
   }
 
-  return { createFeatDetector, DEFAULT_FEAT_RULES, featName, partName, PART_NAMES, angleDelta };
+  return { createFeatDetector, DEFAULT_FEAT_RULES, featName, featLabel, partName, PART_NAMES, angleDelta };
 });

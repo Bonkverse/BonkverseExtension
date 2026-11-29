@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createFeatDetector, angleDelta, featName } = require("../core/feats.js");
+const { createFeatDetector, angleDelta, featName, featLabel } = require("../core/feats.js");
 
 // A small game: discs with bow angle (da), arrows by index. Events are what
 // game-detector.js would report for the same step.
@@ -11,11 +11,13 @@ function game({ mo = "ard", tea = false } = {}) {
   const out = [];
   const discs = { 0: { x: 0, y: 0, xv: 0, yv: 0, da: 0, team: 1 }, 1: { x: 40, y: 0, xv: 0, yv: 0, da: 0, team: 1 }, 2: { x: 20, y: -10, xv: 0, yv: 0, da: 0, team: 1 } };
   let projectiles = [];
-  function step({ events = [], walls = [], discWalls = [], set = {}, arrows, remove = [], players, rc = 1 } = {}) {
+  function step({ events = [], walls = [], discWalls = [], set = {}, arrows, turn, remove = [], players, rc = 1, ppm } = {}) {
     for (const [id, v] of Object.entries(set)) Object.assign(discs[id], v);
     for (const id of remove) delete discs[id];
     if (arrows) projectiles = arrows;
-    const state = { rc, discs: JSON.parse(JSON.stringify(discs)), projectiles: projectiles.map((p) => p && { ...p }), players };
+    // turn: { index: [xv, yv] } sets an arrow's velocity this step (a bounce)
+    for (const [i, [xv, yv]] of Object.entries(turn || {})) projectiles[i] = { ...projectiles[i], xv, yv };
+    const state = { rc, discs: JSON.parse(JSON.stringify(discs)), projectiles: projectiles.map((p) => p && { ...p }), players, physics: ppm ? { ppm } : undefined };
     out.push(...fd.step({ step: n, state, settings, extra: { arrowWalls: walls, discWalls } }, events.map((e) => ({ step: n, round: rc, ...e }))));
     n++;
     // arrows age by a step
@@ -53,6 +55,14 @@ test("no 360 kill for wiggling the bow back and forth", () => {
   assert.equal(g.kinds().includes("kill_360"), false);
 });
 
+test("no 360 kill for turning slowly over a long time", () => {
+  const g = game();
+  for (let a = 0; a <= 360; a += 6) g.step({ set: { 0: { da: a % 360 } } }); // 60 steps, 2 s
+  g.step({ arrows: [arrow(0)] });
+  g.step({ events: [arrowKill(0, 1)] });
+  assert.equal(g.kinds().includes("kill_360"), false);
+});
+
 test("the spin counts only since the previous shot", () => {
   const g = game();
   for (let a = 0; a <= 360; a += 30) g.step({ set: { 0: { da: a % 360 } } });
@@ -62,21 +72,72 @@ test("the spin counts only since the previous shot", () => {
   assert.equal(g.kinds().includes("kill_360"), false);
 });
 
-test("wall-bounce kill: the arrow touched a platform first", () => {
+test("wall-bounce kill: a platform turned the arrow", () => {
   const g = game();
   g.step({ arrows: [arrow(0)] });
-  g.step({ walls: [{ arrow: 0 }, { arrow: 0 }] });
+  g.step({ walls: [{ arrow: 0 }, { arrow: 0 }], turn: { 0: [-25, -10] } });
   g.step({ events: [arrowKill(0, 1)] });
   const f = g.out.find((x) => x.key === "wall_bounce");
   assert.equal(f.bounces, 1, "two reports of one contact in a step count once");
 });
 
-test("long-range kill: 25 m or more from where it was fired", () => {
+test("the turn can settle a step after the contact", () => {
+  const g = game();
+  g.step({ arrows: [arrow(0)] });
+  g.step({ walls: [{ arrow: 0 }] });
+  g.step({ turn: { 0: [-25, -10] } });
+  g.step({ events: [arrowKill(0, 1)] });
+  assert.ok(g.kinds().includes("wall_bounce"));
+});
+
+test("no wall bounce for an arrow skimming the floor", () => {
+  const g = game();
+  g.step({ arrows: [arrow(0)] });
+  g.step({ walls: [{ arrow: 0 }], turn: { 0: [29, -3] } }); // about 6°
+  g.step();
+  g.step({ events: [arrowKill(0, 1)] });
+  assert.equal(g.kinds().includes("wall_bounce"), false);
+});
+
+test("no wall bounce when the arrow nearly stopped on the platform", () => {
+  const g = game();
+  g.step({ arrows: [arrow(0)] });
+  g.step({ walls: [{ arrow: 0 }], turn: { 0: [-3, -2] } });
+  g.step();
+  g.step({ events: [arrowKill(0, 1)] });
+  assert.equal(g.kinds().includes("wall_bounce"), false);
+});
+
+test("long-range kill: at least 30 m from where it was fired", () => {
   const g = game();
   g.step({ arrows: [arrow(0, 0, 0)] });
   g.step({ arrows: [arrow(0, 30, 0, { fte: 149 })] });
   g.step({ events: [arrowKill(0, 1)] });
-  assert.equal(g.out.find((x) => x.key === "long_range").distance, 30);
+  const f = g.out.find((x) => x.key === "long_range");
+  assert.equal(f.distance, 30);
+  assert.equal(featLabel(f), "Long-range kill · 30 m");
+});
+
+test("long range scales with the map: 60% of its width", () => {
+  // ppm 10: the map is 73 m wide, so long range is 43.8 m.
+  const g = game();
+  g.step({ arrows: [arrow(0, 0, 0)], ppm: 10 });
+  g.step({ arrows: [arrow(0, 40, 0, { fte: 149 })], ppm: 10 });
+  g.step({ events: [arrowKill(0, 1)], ppm: 10 });
+  assert.equal(g.kinds().includes("long_range"), false, "40 m isn't long on a 73 m map");
+  const h = game();
+  h.step({ arrows: [arrow(0, 0, 0)], ppm: 10 });
+  h.step({ arrows: [arrow(0, 45, 0, { fte: 149 })], ppm: 10 });
+  h.step({ events: [arrowKill(0, 1)], ppm: 10 });
+  assert.ok(h.kinds().includes("long_range"));
+});
+
+test("no long range under 30 m", () => {
+  const g = game();
+  g.step({ arrows: [arrow(0, 0, 0)] });
+  g.step({ arrows: [arrow(0, 26, 0, { fte: 149 })] });
+  g.step({ events: [arrowKill(0, 1)] });
+  assert.equal(g.kinds().includes("long_range"), false);
 });
 
 test("from the grave: the shooter died while the arrow flew", () => {
@@ -91,15 +152,16 @@ test("trick combo: two or more trick parts on one kill", () => {
   const g = game();
   for (let a = 0; a <= 360; a += 30) g.step({ set: { 0: { da: a % 360 } } });
   g.step({ arrows: [arrow(0, 0, 0)] });
-  g.step({ arrows: [arrow(0, 30, 0, { fte: 149 })], walls: [{ arrow: 0 }] });
+  g.step({ arrows: [arrow(0, 30, 0, { fte: 149, xv: -30 })], walls: [{ arrow: 0 }] });
   g.step({ events: [arrowKill(0, 1)] });
   const combo = g.out.find((x) => x.key === "trick_combo");
   assert.equal(combo.level, 3);
   assert.equal(combo.name, "Triple trick");
   assert.deepEqual(combo.parts, ["kill_360", "wall_bounce", "long_range"]);
+  assert.equal(featLabel(combo), "Triple trick: 360 kill (360°) + wall bounce + long range 30 m");
 });
 
-test("multi-kill: kills by one player within 3 s chain into double, triple", () => {
+test("multi-kill: kills by one player within 2 s chain into double, triple", () => {
   const g = game();
   g.step({ events: [{ type: "kill", killer: 0, victim: 1, via: "bump", assisters: [] }] });
   for (let i = 0; i < 30; i++) g.step();
@@ -109,10 +171,10 @@ test("multi-kill: kills by one player within 3 s chain into double, triple", () 
   assert.deepEqual(g.out.filter((x) => x.key === "multi_kill").map((x) => x.name), ["Double kill", "Triple kill"]);
 });
 
-test("no multi-kill when the kills are more than 3 s apart", () => {
+test("no multi-kill when the kills are more than 2 s apart", () => {
   const g = game();
   g.step({ events: [{ type: "kill", killer: 0, victim: 1, via: "bump", assisters: [] }] });
-  for (let i = 0; i < 95; i++) g.step();
+  for (let i = 0; i < 65; i++) g.step();
   g.step({ events: [{ type: "kill", killer: 0, victim: 2, via: "bump", assisters: [] }] });
   assert.equal(g.kinds().includes("multi_kill"), false);
 });
@@ -185,7 +247,7 @@ test("the killing arrow is gone from the state on the kill step: still credited"
 test("pad shot: the killing arrow bounced off a bounce pad (not also a wall bounce)", () => {
   const g = game();
   g.step({ arrows: [arrow(0)] });
-  g.step({ walls: [{ arrow: 0, re: 1.6 }] });
+  g.step({ walls: [{ arrow: 0, re: 1.6 }], turn: { 0: [-40, -20] } });
   g.step({ events: [arrowKill(0, 1)] });
   assert.ok(g.kinds().includes("pad_shot"));
   assert.equal(g.kinds().includes("wall_bounce"), false);
@@ -194,7 +256,7 @@ test("pad shot: the killing arrow bounced off a bounce pad (not also a wall boun
 test("a normal platform (bounciness 0.8) is a wall bounce, not a pad shot", () => {
   const g = game();
   g.step({ arrows: [arrow(0)] });
-  g.step({ walls: [{ arrow: 0, re: 0.8 }] });
+  g.step({ walls: [{ arrow: 0, re: 0.8 }], turn: { 0: [-25, -10] } });
   g.step({ events: [arrowKill(0, 1)] });
   assert.ok(g.kinds().includes("wall_bounce"));
   assert.equal(g.kinds().includes("pad_shot"), false);
@@ -203,23 +265,32 @@ test("a normal platform (bounciness 0.8) is a wall bounce, not a pad shot", () =
 test("exactly 1.0 isn't a pad (must be above 1)", () => {
   const g = game();
   g.step({ arrows: [arrow(0)] });
-  g.step({ walls: [{ arrow: 0, re: 1.0 }] });
+  g.step({ walls: [{ arrow: 0, re: 1.0 }], turn: { 0: [-25, -10] } });
   g.step({ events: [arrowKill(0, 1)] });
   assert.equal(g.kinds().includes("pad_shot"), false);
 });
 
-test("pad boost kill: a bump kill within 2 s of bouncing off a pad, in any mode", () => {
+test("pad boost kill: a bump kill within 1 s of bouncing off a pad, in any mode", () => {
   const g = game({ mo: "b" });
   g.step({ discWalls: [{ disc: 0, re: 2 }] });
-  for (let i = 0; i < 40; i++) g.step();
+  for (let i = 0; i < 25; i++) g.step();
   g.step({ events: [{ type: "kill", killer: 0, victim: 1, via: "bump", assisters: [] }] });
   assert.ok(g.kinds().includes("pad_boost"));
 });
 
-test("no pad boost after 2 s, or off a normal platform", () => {
+test("no pad boost after landing on a normal platform first", () => {
+  const g = game({ mo: "b" });
+  g.step({ discWalls: [{ disc: 0, re: 2 }] });
+  for (let i = 0; i < 5; i++) g.step();
+  g.step({ discWalls: [{ disc: 0, re: 0.8 }] });
+  g.step({ events: [{ type: "kill", killer: 0, victim: 1, via: "bump", assisters: [] }] });
+  assert.equal(g.kinds().includes("pad_boost"), false);
+});
+
+test("no pad boost after 1 s, or off a normal platform", () => {
   const g = game({ mo: "b" });
   g.step({ discWalls: [{ disc: 0, re: 2 }, { disc: 2, re: 0.8 }] });
-  for (let i = 0; i < 65; i++) g.step();
+  for (let i = 0; i < 35; i++) g.step();
   g.step({ events: [{ type: "kill", killer: 0, victim: 1, via: "bump", assisters: [] }] });
   g.step({ events: [{ type: "kill", killer: 2, victim: 1, via: "bump", assisters: [] }] });
   assert.equal(g.kinds().includes("pad_boost"), false);
@@ -229,7 +300,7 @@ test("pad boost + pad shot + 360 combine into a trick combo", () => {
   const g = game();
   for (let a = 0; a <= 360; a += 30) g.step({ set: { 0: { da: a % 360 } } });
   g.step({ arrows: [arrow(0)], discWalls: [{ disc: 0, re: 1.5 }] });
-  g.step({ walls: [{ arrow: 0, re: 1.5 }] });
+  g.step({ walls: [{ arrow: 0, re: 1.5 }], turn: { 0: [-40, -20] } });
   g.step({ events: [arrowKill(0, 1)] });
   const combo = g.out.find((x) => x.key === "trick_combo");
   assert.equal(combo.name, "Triple trick");

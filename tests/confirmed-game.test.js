@@ -244,13 +244,13 @@ test("feats: one toast for a trick combo, confirmed once, saved in the round", (
   // Ana spins her bow a full turn, fires, the arrow bounces off a wall and kills Ben 30 m away.
   for (let a = 0; a <= 360; a += 30) push({ discs: { 0: disc(0, a % 360), 1: disc(40), 2: disc(20) } });
   push({ discs: { 0: disc(0), 1: disc(40), 2: disc(20) }, projectiles: [{ type: "arrow", did: 0, x: 1, y: 0, xv: 30, yv: 0, fte: 150 }] });
-  push({ discs: { 0: disc(0), 1: disc(40), 2: disc(20) }, projectiles: [{ type: "arrow", did: 0, x: 31, y: 0, xv: 30, yv: 0, fte: 149 }] }, { arrowWalls: [{ arrow: 0 }] });
+  push({ discs: { 0: disc(0), 1: disc(40), 2: disc(20) }, projectiles: [{ type: "arrow", did: 0, x: 31, y: 0, xv: -30, yv: 0, fte: 149 }] }, { arrowWalls: [{ arrow: 0 }] });
   push({ discs: { 0: disc(0), 2: disc(20) }, projectiles: [], discDeaths: [{ i: 1, f: 0, m: 1 }] }, { arrowHits: [{ shooter: 0, victim: 1, arrow: 0 }] });
   const before = kt.pendingFeedEvents.length;
   for (const s of steps) kt.onHeadStep(s);
   const toasts = kt.pendingFeedEvents.slice(before).filter((e) => e.kind === "feat");
   assert.equal(toasts.length, 1);
-  assert.match(toasts[0].msg, /^Ana · Triple trick: 360 kill \+ wall bounce \+ long range$/);
+  assert.match(toasts[0].msg, /^Ana · Triple trick: 360 kill \(360°\) \+ wall bounce \+ long range 30 m$/);
   for (const s of steps) kt.onConfirmedStep(s);
   const round = kt._currentRound;
   assert.ok(round.feats.length >= 4);
