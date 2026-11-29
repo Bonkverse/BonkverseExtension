@@ -242,13 +242,21 @@
     const showBlocks = ARROW_MODES.has(mode?.mode) || rows.some((r) => r.blocks);
     const showAcc = ARROW_MODES.has(mode?.mode) || rows.some((r) => r.shots);
     const acc = (s) => (s ? History.pct(History.accuracy(s.fired, s.hits, s.blocked)) : '—');
+    // Shots · hits · misses · accuracy. Blocked arrows (stopped by another
+    // arrow) are neither a hit nor a miss: they show in the Shots tooltip.
+    const shotCells = (s) => {
+      if (!s) return '<td class="kt-td-num">0</td><td class="kt-td-num">0</td><td class="kt-td-num">0</td><td class="kt-td-acc">—</td>';
+      const missed = s.fired - s.hits - s.blocked;
+      return `<td class="kt-td-num" title="${s.fired} shots: ${s.hits} hit · ${s.blocked} blocked by an arrow · ${missed} missed">${s.fired}</td><td class="kt-td-num">${s.hits}</td><td class="kt-td-num">${missed}</td><td class="kt-td-acc">${acc(s)}</td>`;
+    };
+    const shotHeads = '<th title="Arrows fired (hover a number for blocked)">Shots</th><th title="Arrows that touched an enemy">Hit</th><th title="Arrows that reached no one and weren\'t stopped by another arrow">Miss</th><th title="Accuracy: hits ÷ shots not stopped by another arrow (updates about 3 s behind)">Acc</th>';
     let table;
     if (rows.length) {
       table = `
         <table class="kt-table">
           <thead><tr>
             <th class="kt-th-player">Player</th>
-            <th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${showBlocks ? '<th title="Blocks">B</th>' : ''}<th>K/D</th>${showAcc ? '<th title="Accuracy: hits ÷ shots not stopped by another arrow (updates about 3 s behind)">Acc</th>' : ''}
+            <th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${showBlocks ? '<th title="Blocks">B</th>' : ''}<th>K/D</th>${showAcc ? shotHeads : ''}
           </tr></thead>
           <tbody>${rows.map((r) => {
             const kd = r.deaths === 0 ? (r.kills > 0 ? '∞' : '—') : (r.kills / r.deaths).toFixed(2);
@@ -259,7 +267,7 @@
               <td class="kt-td-a">${r.assists || 0}</td>
               ${showBlocks ? `<td class="kt-td-b">${r.blocks || 0}</td>` : ''}
               <td class="kt-td-kd">${kd}</td>
-              ${showAcc ? `<td class="kt-td-acc" title="${r.shots ? `${r.shots.hits} hit · ${r.shots.blocked} blocked · ${r.shots.fired - r.shots.hits - r.shots.blocked} missed` : ''}">${acc(r.shots)}</td>` : ''}
+              ${showAcc ? shotCells(r.shots) : ''}
             </tr>`;
           }).join('')}</tbody>
         </table>`;
@@ -320,13 +328,13 @@
       const tiles = [
         ['Games', t.games], ['Wins', t.wins], ['Losses', t.losses], ['Win rate', pctOrDash(t.winRate)],
         ['K/D', (Math.round(t.kd * 100) / 100).toString()], ['Kills', t.kills],
-        ...(t.fired ? [['Accuracy', pctOrDash(t.accuracy)]] : []),
+        ...(t.fired ? [['Shots', t.fired], ['Hits', t.hits], ['Misses', t.fired - t.hits - t.shotsBlocked], ['Accuracy', pctOrDash(t.accuracy)]] : []),
         ['Feats', t.feats], ['Best streak', t.bestStreak],
       ];
       html += `<div class="kt-tiles">${tiles.map(([l, v]) => `<div class="kt-tile"><div class="kt-tile-num">${esc(v)}</div><div class="kt-tile-label">${l}</div></div>`).join('')}</div>`;
       if (t.fired) {
         const missed = t.fired - t.hits - t.shotsBlocked;
-        html += `<div class="kt-note">${t.fired} arrows: ${t.hits} hit · ${t.shotsBlocked} blocked by an arrow · ${missed} missed. Accuracy leaves blocked arrows out.</div>`;
+        html += `<div class="kt-note">${t.fired} shots: ${t.hits} hit · ${t.shotsBlocked} blocked by an arrow · ${missed} missed. Blocked arrows are neither a hit nor a miss, and accuracy leaves them out.</div>`;
       }
       // Form: the last 10 results, newest first (letters, not color alone).
       const form = used.slice(0, 10).filter((u) => u.result != null);
@@ -496,7 +504,7 @@
       const withAcc = stats.some((p) => p.fired);
       html += `
         <table class="kt-table kt-table--game">
-          <thead><tr><th class="kt-th-player">Player</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${withBlocks ? '<th title="Blocks">B</th>' : ''}${withFeats ? '<th title="Feats">⭐</th>' : ''}${withAcc ? '<th title="Accuracy">Acc</th>' : ''}</tr></thead>
+          <thead><tr><th class="kt-th-player">Player</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${withBlocks ? '<th title="Blocks">B</th>' : ''}${withFeats ? '<th title="Feats">⭐</th>' : ''}${withAcc ? '<th title="Arrows fired (hover a number for blocked)">Shots</th><th title="Arrows that touched an enemy">Hit</th><th title="Arrows that reached no one and weren\'t stopped by another arrow">Miss</th><th title="Accuracy: hits ÷ shots not stopped by another arrow">Acc</th>' : ''}</tr></thead>
           <tbody>${stats.map((p) => `<tr>
             <td class="kt-td-player">${esc(p.name)}</td>
             <td class="kt-td-k">${p.kills}</td>
@@ -504,7 +512,7 @@
             <td class="kt-td-a">${p.assists}</td>
             ${withBlocks ? `<td class="kt-td-b">${p.blocks}</td>` : ''}
             ${withFeats ? `<td class="kt-td-f">${p.feats}</td>` : ''}
-            ${withAcc ? `<td class="kt-td-acc">${History.pct(p.accuracy)}</td>` : ''}
+            ${withAcc ? `<td class="kt-td-num" title="${p.fired} shots: ${p.hits} hit · ${p.shotsBlocked} blocked by an arrow · ${p.fired - p.hits - p.shotsBlocked} missed">${p.fired}</td><td class="kt-td-num">${p.hits}</td><td class="kt-td-num">${p.fired - p.hits - p.shotsBlocked}</td><td class="kt-td-acc">${History.pct(p.accuracy)}</td>` : ''}
           </tr>`).join('')}</tbody>
         </table>`;
     }
@@ -763,6 +771,7 @@
 .kt-table--game { margin-bottom: 12px; }
 .kt-td-kd { color: var(--bv-muted); font-size: 13px; }
 .kt-td-acc { font-variant-numeric: tabular-nums; }
+.kt-td-num { font-variant-numeric: tabular-nums; }
 
 /* History: lists */
 .kt-summary { margin-bottom: 12px; }
@@ -771,7 +780,7 @@
 .kt-pill { background: var(--bv-page); border: 1px solid var(--bv-outline); color: var(--bv-muted); border-radius: 999px; padding: 3px 11px; font: inherit; font-size: 13px; cursor: pointer; }
 .kt-pill.active { background: var(--bv-selected); color: var(--bv-text); border-color: var(--bv-link); }
 .kt-pill:focus-visible { outline: 2px solid var(--bv-link); outline-offset: 2px; }
-.kt-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.kt-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
 .kt-tile { background: var(--bv-thumb); border: 1px solid var(--bv-outline); border-radius: 9px; padding: 8px 4px; text-align: center; }
 .kt-tile-num { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .kt-tile-label { font-size: 12px; color: var(--bv-muted); }
