@@ -248,23 +248,16 @@
   const MORE_KEY = 'bonkverse.moreStats';
   let moreStats = (() => { try { return localStorage.getItem(MORE_KEY) === '1'; } catch (_) { return false; } })();
 
-  // Skins: bonk already draws every player's skin in its lobby list (even
-  // while a game runs, the list stays in the page). Copy those pictures.
-  const avatarCache = new Map();
-  function readLobbyAvatars() {
-    let doc;
-    try { doc = document.getElementById('maingameframe')?.contentDocument; } catch (_) { doc = null; }
-    if (!doc) return;
-    for (const entry of doc.querySelectorAll('.newbonklobby_playerentry')) {
-      const name = entry.querySelector('.newbonklobby_playerentry_name')?.textContent?.trim();
-      const img = entry.querySelector('.newbonklobby_playerentry_avatar img');
-      if (name && img?.src) avatarCache.set(name, img.src);
-    }
-  }
-  function avatarHTML(name, team) {
-    const src = avatarCache.get(name);
-    if (src) return `<img class="kt-avatar" src="${esc(src)}" alt="">`;
-    const c = teamColor(TEAM_BY_ID[team]) || 'var(--bv-outline)';
+  // Skins: drawn from each player's skin data (sent when they join) with
+  // bonk's own shape pictures, by mods/kill-tracker/avatar.js.
+  let skinShapes = null;
+  function avatarHTML(p) {
+    const A = window.BonkverseAvatar;
+    const url = A && p.skin && skinShapes ? A.ready(p.skin, skinShapes, 28, () => {
+      if (document.getElementById('ktLiveContent') && !document.getElementById('ktLiveContent').hidden) renderLiveTab();
+    }) : null;
+    if (url) return `<img class="kt-avatar" src="${esc(url)}" alt="">`;
+    const c = teamColor(TEAM_BY_ID[p.team]) || 'var(--bv-outline)';
     return `<span class="kt-avatar kt-avatar--blank" style="background:${c}"></span>`;
   }
 
@@ -282,7 +275,7 @@
       content.innerHTML = `<div class="kt-empty">Join a room and the players show up here.</div>`;
       return;
     }
-    readLobbyAvatars();
+    skinShapes = skinShapes || kt?.skinShapes?.() || null;
 
     const rows = kt?.getRows?.() || [];
     const byId = new Map(rows.map((r) => [r.id, r]));
@@ -323,7 +316,7 @@
       const me = lobby && p.id === lobby.localId;
       const host = lobby && p.id === lobby.hostId;
       return `<tr class="${me ? 'kt-me' : ''} ${extraClass}">
-        <td class="kt-td-player"><span class="kt-player">${avatarHTML(p.name, p.team)}<span class="kt-player-text"><span class="kt-player-name">${esc(p.name)}${host ? ' <span class="kt-host" title="Host">👑</span>' : ''}</span>${p.level != null ? `<span class="kt-player-level">${p.guest ? 'Guest' : `Level ${esc(p.level)}`}</span>` : ''}</span></span></td>
+        <td class="kt-td-player"><span class="kt-player">${avatarHTML(p)}<span class="kt-player-text"><span class="kt-player-name">${esc(p.name)}${host ? ' <span class="kt-host" title="Host">👑</span>' : ''}</span>${p.level != null ? `<span class="kt-player-level">${p.guest ? 'Guest' : `Level ${esc(p.level)}`}</span>` : ''}</span></span></td>
         ${statCells(r, scores[p.id])}
       </tr>`;
     };
