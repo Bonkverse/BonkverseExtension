@@ -36,7 +36,7 @@
   }
 
   const ARROW_MODES = new Set(['ar', 'ard']);
-  const FEAT_PART_NAMES = { kill_360: '360 kill', wall_bounce: 'wall bounce', long_range: 'long range', from_grave: 'from the grave' };
+  const FEAT_PART_NAMES = { kill_360: '360 kill', wall_bounce: 'wall bounce', pad_shot: 'pad shot', pad_boost: 'pad boost', long_range: 'long range', from_grave: 'from the grave' };
   const MODE_NAMES = { b: 'Classic', bs: 'Simple', ar: 'Arrows', ard: 'Death Arrows', sp: 'Grapple', v: 'VTOL', f: 'Football' };
   function modeName(mode) {
     if (!mode || !mode.mode) return '';
