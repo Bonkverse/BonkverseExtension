@@ -184,7 +184,7 @@ test("a finished game snapshots cleanly for saved history", () => {
   assert.equal(H.isFinished(game), true);
   const snap = JSON.parse(JSON.stringify(H.snapshotGame(game, kt)));
   assert.equal(snap.winnerName, "Ana");
-  assert.deepEqual(snap.rounds[0].kills[0], { killerName: "Ana", victimName: "Ben", assisterNames: ["Cy"], deflectorNames: [], cause: "out of bounds" });
+  assert.deepEqual(snap.rounds[0].kills[0], { step: 50, killerName: "Ana", victimName: "Ben", assisterNames: ["Cy"], deflectorNames: [], cause: "out of bounds" });
   assert.deepEqual(snap.rounds[0].blocks, []);
   assert.deepEqual(snap.finalScores, [{ name: "Ana", score: 1 }]);
 });
@@ -241,20 +241,49 @@ test("feats: one toast for a trick combo, confirmed once, saved in the round", (
   const steps = [];
   let n = 600;
   const push = (state, extra = {}) => steps.push({ step: n++, state: { rc: 1, fte: -1, lscr: -1, scores: [], discDeaths: [], ...state }, settings, extra: { bumps: [], arrowHits: [], arrowClashes: [], arrowWalls: [], ...extra } });
-  // Ana spins her bow a full turn, fires, the arrow bounces off a wall and kills Ben 30 m away.
+  // Ana spins her bow a full turn, fires a 105 m/s arrow and kills Ben 30 m away.
   for (let a = 0; a <= 360; a += 30) push({ discs: { 0: disc(0, a % 360), 1: disc(40), 2: disc(20) } });
-  push({ discs: { 0: disc(0), 1: disc(40), 2: disc(20) }, projectiles: [{ type: "arrow", did: 0, x: 1, y: 0, xv: 30, yv: 0, fte: 150 }] });
-  push({ discs: { 0: disc(0), 1: disc(40), 2: disc(20) }, projectiles: [{ type: "arrow", did: 0, x: 31, y: 0, xv: -30, yv: 0, fte: 149 }] }, { arrowWalls: [{ arrow: 0 }] });
+  push({ discs: { 0: disc(0), 1: disc(40), 2: disc(20) }, projectiles: [{ type: "arrow", did: 0, x: 1, y: 0, xv: 105, yv: 0, fte: 150 }] });
+  push({ discs: { 0: disc(0), 1: disc(40), 2: disc(20) }, projectiles: [{ type: "arrow", did: 0, x: 31, y: 0, xv: 105, yv: 0, fte: 149 }] });
   push({ discs: { 0: disc(0), 2: disc(20) }, projectiles: [], discDeaths: [{ i: 1, f: 0, m: 1 }] }, { arrowHits: [{ shooter: 0, victim: 1, arrow: 0 }] });
   const before = kt.pendingFeedEvents.length;
   for (const s of steps) kt.onHeadStep(s);
   const toasts = kt.pendingFeedEvents.slice(before).filter((e) => e.kind === "feat");
   assert.equal(toasts.length, 1);
-  assert.match(toasts[0].msg, /^Ana · Triple trick: 360 kill \(360°\) \+ wall bounce \+ long range 30 m$/);
+  assert.match(toasts[0].msg, /^Ana · Triple trick: 360 kill \(360°\) \+ long range 30 m \+ fast arrow 105 m\/s$/);
+  assert.equal(toasts[0].raw.tier, "rare");
+  assert.equal(toasts[0].raw.items[0].stat.value, 30, "the combo's headline number is the distance");
   for (const s of steps) kt.onConfirmedStep(s);
   const round = kt._currentRound;
   assert.ok(round.feats.length >= 4);
   assert.ok(round.feats.every((f) => f.confirmed), "all confirmed, none duplicated");
   assert.equal(kt.feats[0], 4, "3 parts + the combo");
   assert.equal(kt.pendingFeedEvents.slice(before).filter((e) => e.kind === "feat").length, 1, "no second toast on confirmation");
+});
+
+test("milestones: a 5-kill streak shows as yours, is saved apart from feats", () => {
+  const g = playedGame();
+  const kt = g.win.top.bonkKillTracker;
+  assert.equal(kt._currentGame.meName, "Ana");
+  const settings = { map: {}, gt: 2, wl: 9, q: false, tl: false, tea: false, ga: "b", mo: "ard", bal: [] };
+  const disc = (x) => ({ x, y: 0, xv: 0, yv: 0, da: 0, team: 1 });
+  let n = 700;
+  const base = { rc: 1, fte: -1, lscr: -1, scores: [], discDeaths: [] };
+  const step = (state, extra = {}) => kt.onHeadStep({ step: n++, state: { ...base, ...state }, settings, extra: { bumps: [], arrowHits: [], arrowClashes: [], arrowWalls: [], ...extra } });
+  const before = kt.pendingFeedEvents.length;
+  for (let i = 0; i < 5; i++) {
+    step({ discs: { 0: disc(0), 1: disc(10) } });
+    step({ discs: { 0: disc(0) }, discDeaths: [{ i: 1, f: 0, m: 1 }] }, { arrowHits: [{ shooter: 0, victim: 1, arrow: 0 }] });
+    for (let j = 0; j < 70; j++) step({ discs: { 0: disc(0), 1: disc(10) } });
+  }
+  const ms = kt.pendingFeedEvents.slice(before).filter((e) => e.raw?.milestone);
+  assert.equal(ms.length, 1);
+  assert.equal(ms[0].msg, "Ana · Killing spree");
+  assert.equal(ms[0].raw.isMe, true);
+  const H = require("../mods/kill-tracker/history.js");
+  const snap = JSON.parse(JSON.stringify(H.snapshotGame(kt._currentGame, kt, true)));
+  assert.equal(snap.meName, "Ana");
+  const r = snap.rounds.at(-1);
+  assert.equal(H.roundFeats(r).milestones[0].name, "Killing spree");
+  assert.equal(H.countRound(r).feats, 0, "milestones aren't counted as feats");
 });
