@@ -5,8 +5,14 @@
  * players' position, velocity and bow; arrows in flight with speed, flight
  * time and distance; the round time.
  *
- * Toggle: the ` key (backquote, not while typing), or "Debug" in the Kill
- * Tracker's header. Remembered on this browser. Off by default.
+ * The ` key (backquote, not while typing), or "Debug" in the Kill Tracker's
+ * header, cycles: off → in game → in game + panel → off. Remembered on
+ * this browser. Off by default.
+ *
+ * In game: labels drawn on the game that follow players and arrows (speed,
+ * bow, draw; arrow speed, flight time, distance), each player's velocity as
+ * an arrow and bow direction as a tick, and a round-time pill. The panel
+ * adds the full numbers (position, velocity, top speeds) on the side.
  *
  * It also draws a dashed ring around your player: the block range (a stopped
  * enemy arrow inside it counts as a block). bonk shows the whole 730×500
@@ -25,14 +31,18 @@
     return String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
   }
 
-  function readOn() {
-    try { return localStorage.getItem(STORE_KEY) === '1'; } catch (_) { return false; }
+  // 0 off · 1 in game · 2 in game + panel
+  function readMode() {
+    try {
+      const v = Number(localStorage.getItem(STORE_KEY));
+      return v === 1 || v === 2 ? v : 0;
+    } catch (_) { return 0; }
   }
-  function writeOn(on) {
-    try { localStorage.setItem(STORE_KEY, on ? '1' : '0'); } catch (_) {}
+  function writeMode(m) {
+    try { localStorage.setItem(STORE_KEY, String(m)); } catch (_) {}
   }
-
-  let on = readOn();
+  let mode = readMode();
+  let on = mode > 0;
   let panel = null;
   let lastFrameAt = 0;
 
@@ -113,7 +123,7 @@
     document.head.appendChild(style);
     panel = document.createElement('div');
     panel.id = 'bonkDebugOverlay';
-    panel.hidden = !on;
+    panel.hidden = mode !== 2;
     panel.innerHTML = '<div class="dbg-body"><div class="dbg-label">Debug</div><div class="dbg-empty" style="margin-top:6px">Waiting for a game…</div></div>';
     document.body.appendChild(panel);
     return panel;
@@ -167,7 +177,7 @@
   }
 
   function render(f) {
-    if (!ensurePanel() || !on) return;
+    if (!ensurePanel() || mode !== 2) return;
     const body = panel.querySelector('.dbg-body');
     const mode = MODE_NAMES[f.mode] || f.mode || '';
 
@@ -192,7 +202,7 @@
     }
     html += '</div>';
 
-    html += `<div class="dbg-foot">Meters · y down · bow 0° right, 90° up · dashed ring: block range${f.blockRange ? ` (${f.blockRange} m)` : ''} · \` hides</div>`;
+    html += `<div class="dbg-foot">Meters · y down · bow 0° right, 90° up · dashed ring: block range${f.blockRange ? ` (${f.blockRange} m)` : ''} · \` cycles</div>`;
     body.innerHTML = html;
   }
 
@@ -238,6 +248,58 @@
     };
   }
 
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  // A small label: lines of [text, color], centered on x, top at y.
+  function label(ctx, x, y, lines) {
+    ctx.font = '600 11px Jost, system-ui, sans-serif';
+    const pad = 4, lh = 13;
+    const w = Math.max(...lines.map(([t]) => ctx.measureText(t).width)) + pad * 2;
+    const h = lines.length * lh + pad * 2 - 2;
+    const left = Math.round(x - w / 2);
+    ctx.fillStyle = 'rgba(25, 38, 48, 0.82)';
+    roundRect(ctx, left, y, w, h, 5);
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    lines.forEach(([t, color], i) => {
+      ctx.fillStyle = color;
+      ctx.fillText(t, Math.round(x), y + pad + i * lh);
+    });
+  }
+
+  function arrowLine(ctx, x1, y1, x2, y2, color) {
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    if (len < 4) return;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - 6 * Math.cos(a - 0.45), y2 - 6 * Math.sin(a - 0.45));
+    ctx.lineTo(x2 - 6 * Math.cos(a + 0.45), y2 - 6 * Math.sin(a + 0.45));
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const TEXT = 'rgba(231, 236, 238, 0.95)';
+  const MUTED = 'rgba(179, 190, 196, 0.95)';
+  const TEAL = 'rgba(139, 210, 197, 0.9)';
+  const GOLD = 'rgba(229, 191, 104, 0.95)';
+
   function drawRing(f) {
     if (!ensureRing()) return;
     const dpr = window.devicePixelRatio || 1;
@@ -246,30 +308,59 @@
     const ctx = ring.getContext('2d');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    if (!on || !f || !f.ppm || f.localId == null || !f.blockRange) return;
-    const me = f.players.find((p) => p.id === f.localId);
-    if (!me) return;
+    if (!on || !f || !f.ppm) return;
     const rect = gameCanvasRect();
     if (!rect) return;
-    const pxPerMeter = f.ppm * (rect.width / GAME_W);
-    const cx = rect.left + me.x * pxPerMeter;
-    const cy = rect.top + me.y * pxPerMeter;
-    const r = f.blockRange * pxPerMeter;
-
+    const px = f.ppm * (rect.width / GAME_W); // screen pixels per meter
+    const sx = (x) => rect.left + x * px;
+    const sy = (y) => rect.top + y * px;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(139, 210, 197, 0.06)';
-    ctx.fill();
-    ctx.setLineDash([6, 5]);
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = 'rgba(139, 210, 197, 0.85)';
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.font = '600 11px Jost, system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(139, 210, 197, 0.95)';
-    ctx.textAlign = 'center';
-    ctx.fillText(`block range ${f.blockRange} m`, cx, cy - r - 5);
+
+    // Round time, top center of the game.
+    const time = f.countdown > 0 ? `starts in ${fmt(f.countdown)} s` : `${clock(f.roundTime)}${f.roundOver ? ' · over' : ''}`;
+    label(ctx, rect.left + (GAME_W * rect.width / GAME_W) / 2, rect.top + 6, [[`Round ${f.round || '—'} · ${time}`, TEXT]]);
+
+    // Your block range.
+    const me = f.localId != null ? f.players.find((p) => p.id === f.localId) : null;
+    if (me && f.blockRange) {
+      const r = f.blockRange * px;
+      ctx.beginPath();
+      ctx.arc(sx(me.x), sy(me.y), r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(139, 210, 197, 0.05)';
+      ctx.fill();
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(139, 210, 197, 0.7)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Players: velocity arrow, bow tick, label underneath.
+    for (const p of f.players) {
+      const cx = sx(p.x), cy = sy(p.y), r = px; // a disc has a 1 m radius
+      const vx = p.xv * px * 0.25, vy = p.yv * px * 0.25; // a quarter second of travel
+      const vlen = Math.hypot(vx, vy), cap = 90;
+      const k = vlen > cap ? cap / vlen : 1;
+      arrowLine(ctx, cx, cy, cx + vx * k, cy + vy * k, TEAL);
+      if (p.bow != null) {
+        const a = (p.bow * Math.PI) / 180;
+        ctx.strokeStyle = p.draw > 0 ? GOLD : MUTED;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * (r + 2), cy - Math.sin(a) * (r + 2));
+        ctx.lineTo(cx + Math.cos(a) * (r + 10), cy - Math.sin(a) * (r + 10));
+        ctx.stroke();
+      }
+      const lines = [[`${fmt(p.speed)} m/s · ${p.bow ?? '—'}°`, TEXT]];
+      if (p.draw > 0) lines.push([`draw ${p.draw}% → ${fmt(p.arrowSpeed, 0)} m/s`, GOLD]);
+      label(ctx, cx, cy + r + 16, lines);
+    }
+
+    // Arrows: label above.
+    for (const a of f.arrows) {
+      if (a.x == null) continue;
+      label(ctx, sx(a.x), sy(a.y) - 26, [[`${fmt(a.speed, 0)} m/s · ${fmt(a.flightTime)} s · ${fmt(a.straight, 0)} m`, MUTED]]);
+    }
   }
 
   // The game frame registers its tracker on this (top) page as
@@ -289,17 +380,19 @@
     if (kt?.debug) kt.debug.enabled = on;
   }
 
-  function setOn(value) {
-    on = !!value;
-    writeOn(on);
+  function setMode(m) {
+    mode = m;
+    on = mode > 0;
+    writeMode(mode);
     ensurePanel();
-    if (panel) panel.hidden = !on;
+    if (panel) panel.hidden = mode !== 2;
     if (!on) drawRing(null);
     syncTracker();
   }
 
+  // off → in game → in game + panel → off
   function toggle() {
-    setOn(!on);
+    setMode((mode + 1) % 3);
   }
 
   function handleKey(e) {
@@ -339,6 +432,6 @@
     }, 500);
   }
 
-  window.BonkverseDebugOverlay = { toggle, setOn, isOn: () => on };
+  window.BonkverseDebugOverlay = { toggle, setMode, mode: () => mode };
   start();
 })();
