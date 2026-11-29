@@ -228,109 +228,146 @@
   }
 
   // ── Live tab ──────────────────────────────────────────────────────────────
+  // ── Game tab: what a player needs at a glance ─────────────────────────────
+  // Owner, 2026-11-28: players look here for a second while dead or while
+  // chatting in the lobby. So: the room (mode, map, round, host) and each
+  // player's skin, name, level, score and K / D / K/D / A, live as people
+  // join and leave. Everything else (blocks, shots, accuracy, feats) sits
+  // behind "More stats".
+  const TEAM_BY_ID = { 2: 'Red', 3: 'Blue', 4: 'Green', 5: 'Yellow' };
+  const MORE_KEY = 'bonkverse.moreStats';
+  let moreStats = (() => { try { return localStorage.getItem(MORE_KEY) === '1'; } catch (_) { return false; } })();
+
+  // Skins: bonk already draws every player's skin in its lobby list (even
+  // while a game runs, the list stays in the page). Copy those pictures.
+  const avatarCache = new Map();
+  function readLobbyAvatars() {
+    let doc;
+    try { doc = document.getElementById('maingameframe')?.contentDocument; } catch (_) { doc = null; }
+    if (!doc) return;
+    for (const entry of doc.querySelectorAll('.newbonklobby_playerentry')) {
+      const name = entry.querySelector('.newbonklobby_playerentry_name')?.textContent?.trim();
+      const img = entry.querySelector('.newbonklobby_playerentry_avatar img');
+      if (name && img?.src) avatarCache.set(name, img.src);
+    }
+  }
+  function avatarHTML(name, team) {
+    const src = avatarCache.get(name);
+    if (src) return `<img class="kt-avatar" src="${esc(src)}" alt="">`;
+    const c = teamColor(TEAM_BY_ID[team]) || 'var(--bv-outline)';
+    return `<span class="kt-avatar kt-avatar--blank" style="background:${c}"></span>`;
+  }
+
+  function kdText(k, d) {
+    return d === 0 ? (k > 0 ? String(k) : '—') : (k / d).toFixed(2);
+  }
+
   function renderLiveTab() {
     const kt = getTracker();
     const content = document.getElementById('ktLiveContent');
     if (!content) return;
-
-    if (!kt || !kt._currentGame) {
-      content.innerHTML = `<div class="kt-empty">Waiting for a game…</div>`;
+    const lobby = kt?.lobbyInfo?.() || null;
+    const inGame = !!kt?._currentGame;
+    if (!lobby && !inGame) {
+      content.innerHTML = `<div class="kt-empty">Join a room and the players show up here.</div>`;
       return;
     }
+    readLobbyAvatars();
 
-    const wl = kt._lastKnownWl ?? '?';
-    const round = kt.roundNumber;
-    const scores = kt.scores;
-    const rows = kt.getRows();
-    const isTeams = kt.isTeamMode?.() ?? false;
+    const rows = kt?.getRows?.() || [];
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const scores = kt?.scores || [];
+    const isTeams = inGame ? (kt.isTeamMode?.() ?? false) : !!lobby?.teams;
+    const wl = kt?._lastKnownWl ?? lobby?.winLimit ?? null;
+    const modeKey = inGame ? kt._currentGame.mode?.mode : lobby?.mode;
+    const mode = MODE_NAMES[modeKey] || (modeKey ? 'Custom mode' : '');
 
-    // Score pills: per player in FFA, per team in team games.
-    const scorePills = (() => {
-      if (!isTeams) {
-        return rows.map((r) => {
-          const s = scores[r.id] ?? 0;
-          const lead = s > 0 && rows.every((o) => (scores[o.id] ?? 0) <= s);
-          return `<div class="kt-score-pill${lead ? ' kt-score-pill--lead' : ''}">
-            <span class="kt-score-pill-name">${esc(r.player)}</span>
-            <span class="kt-score-pill-score">${s}</span>
-            <span class="kt-score-pill-wl">/ ${wl}</span>
-          </div>`;
-        }).join('');
-      }
-      const teams = {};
-      for (let i = 0; i < scores.length; i++) {
-        if (scores[i] == null) continue;
-        teams[kt.getTeamName(i)] = scores[i];
-      }
-      const max = Math.max(0, ...Object.values(teams));
-      return Object.entries(teams).map(([name, s]) => {
-        const lead = s === max && s > 0;
-        return `<div class="kt-score-pill${lead ? ' kt-score-pill--lead' : ''}">
-          <span class="kt-score-pill-name">${nameHTML(name)}</span>
-          <span class="kt-score-pill-score">${s}</span>
-          <span class="kt-score-pill-wl">/ ${wl}</span>
-        </div>`;
-      }).join('');
-    })();
-
-    const status = kt.matchOver
-      ? `<span class="kt-badge kt-badge--done">Match over</span>`
-      : round > 0
-        ? `<span class="kt-badge kt-badge--live">Round ${round}</span>`
-        : `<span class="kt-badge">Starting…</span>`;
-
-    const mode = kt._currentGame.mode;
-    const modeNote = mode && !mode.builtIn && mode.mode
-      ? `<div class="kt-note">${esc(modeName(mode))} mode: kills show here but won't count for Bonkverse stats.</div>`
-      : '';
-
-    const showBlocks = ARROW_MODES.has(mode?.mode) || rows.some((r) => r.blocks);
-    const showAcc = ARROW_MODES.has(mode?.mode) || rows.some((r) => r.shots);
-    // Arrows still in the air aren't counted against accuracy yet.
-    const acc = (s) => (s ? History.pct(History.accuracy(s.fired - (s.inFlight || 0), s.hits, s.blocked)) : '—');
-    // Shots · hits · misses · accuracy. Blocked arrows (stopped by another
-    // arrow) are neither a hit nor a miss: they show in the Shots tooltip.
-    const shotCells = (s) => {
-      if (!s) return '<td class="kt-td-num">0</td><td class="kt-td-num">0</td><td class="kt-td-num">0</td><td class="kt-td-acc">—</td>';
-      const flying = s.inFlight || 0;
-      const missed = s.fired - s.hits - s.blocked - flying;
-      return `<td class="kt-td-num" title="${s.fired} shots: ${s.hits} hit · ${s.blocked} blocked by an arrow · ${missed} missed${flying ? ` · ${flying} in the air` : ''}">${s.fired}</td><td class="kt-td-num">${s.hits}</td><td class="kt-td-num">${missed}</td><td class="kt-td-acc">${acc(s)}</td>`;
-    };
-    const shotHeads = '<th title="Arrows fired (hover a number for blocked)">Shots</th><th title="Arrows that touched an enemy">Hit</th><th title="Arrows that reached no one and weren\'t stopped by another arrow">Miss</th><th title="Accuracy: hits ÷ shots not stopped by another arrow ">Acc</th>';
-    let table;
-    if (rows.length) {
-      table = `
-        <table class="kt-table">
-          <thead><tr>
-            <th class="kt-th-player">Player</th>
-            <th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${showBlocks ? '<th title="Blocks">B</th>' : ''}<th>K/D</th>${showAcc ? shotHeads : ''}
-          </tr></thead>
-          <tbody>${rows.map((r) => {
-            const kd = r.deaths === 0 ? (r.kills > 0 ? '∞' : '—') : (r.kills / r.deaths).toFixed(2);
-            return `<tr>
-              <td class="kt-td-player">${esc(r.player)}</td>
-              <td class="kt-td-k">${r.kills}</td>
-              <td class="kt-td-d">${r.deaths}</td>
-              <td class="kt-td-a">${r.assists || 0}</td>
-              ${showBlocks ? `<td class="kt-td-b">${r.blocks || 0}</td>` : ''}
-              <td class="kt-td-kd">${kd}</td>
-              ${showAcc ? shotCells(r.shots) : ''}
-            </tr>`;
-          }).join('')}</tbody>
-        </table>`;
-    } else {
-      table = `<div class="kt-empty">No kills yet this game.</div>`;
+    // Room card: mode and round on top, map under it.
+    const status = !inGame ? 'In the lobby'
+      : kt.matchOver ? 'Match over'
+      : kt.roundNumber > 0 ? `Round ${kt.roundNumber}${wl ? ` · first to ${wl}` : ''}`
+      : 'Starting…';
+    let html = `
+      <div class="kt-room">
+        <div class="kt-room-top"><span class="kt-room-mode">${esc(mode || 'Bonk')}</span><span class="kt-badge${inGame && !kt.matchOver ? ' kt-badge--live' : ''}">${esc(status)}</span></div>
+        ${lobby?.mapName ? `<div class="kt-room-map">${esc(lobby.mapName)}${lobby.mapAuthor ? ` <span class="kt-muted">by ${esc(lobby.mapAuthor)}</span>` : ''}</div>` : ''}
+      </div>`;
+    if (inGame && kt._currentGame.mode && !kt._currentGame.mode.builtIn && kt._currentGame.mode.mode) {
+      html += `<div class="kt-note">${esc(modeName(kt._currentGame.mode))} mode: kills show here but won’t count for Bonkverse stats.</div>`;
     }
 
-    content.innerHTML = `
-      <div class="kt-live-header">
-        <div class="kt-score-pills">${scorePills || '<span class="kt-muted">No players yet</span>'}</div>
-        ${status}
-      </div>
-      ${modeNote}
-      <div class="kt-section-label">This game</div>
-      ${table}
-    `;
+    // Players: from bonk's live list (joins and leaves show at once); anyone
+    // with stats who left is listed after.
+    const people = lobby ? lobby.players.slice() : rows.map((r) => ({ id: r.id, name: r.player, level: null, team: null }));
+    const playing = people.filter((p) => p.team !== 0);
+    const watching = people.filter((p) => p.team === 0);
+    const present = new Set(people.map((p) => p.id));
+    const left = rows.filter((r) => !present.has(r.id));
+
+    const statCells = (r, score) => {
+      const k = r?.kills || 0, d = r?.deaths || 0;
+      return `${isTeams ? '' : `<td class="kt-td-score">${score ?? 0}</td>`}<td class="kt-td-k">${k}</td><td class="kt-td-d">${d}</td><td class="kt-td-kd">${kdText(k, d)}</td><td class="kt-td-a">${r?.assists || 0}</td>`;
+    };
+    const playerRow = (p, extraClass = '') => {
+      const r = byId.get(p.id);
+      const me = lobby && p.id === lobby.localId;
+      const host = lobby && p.id === lobby.hostId;
+      return `<tr class="${me ? 'kt-me' : ''} ${extraClass}">
+        <td class="kt-td-player"><span class="kt-player">${avatarHTML(p.name, p.team)}<span class="kt-player-text"><span class="kt-player-name">${esc(p.name)}${host ? ' <span class="kt-host" title="Host">👑</span>' : ''}</span>${p.level != null ? `<span class="kt-player-level">${p.guest ? 'Guest' : `Level ${esc(p.level)}`}</span>` : ''}</span></span></td>
+        ${statCells(r, scores[p.id])}
+      </tr>`;
+    };
+    const head = `<thead><tr><th class="kt-th-player">${inGame ? 'Player' : 'Player · last game'}</th>${isTeams ? '' : '<th title="Rounds won">Score</th>'}<th title="Kills">K</th><th title="Deaths">D</th><th title="Kills per death">K/D</th><th title="Assists">A</th></tr></thead>`;
+    const cols = isTeams ? 5 : 6;
+
+    let body = '';
+    if (isTeams) {
+      const teamIds = [...new Set(playing.map((p) => p.team))].sort();
+      for (const t of teamIds) {
+        const name = TEAM_BY_ID[t] || `Team ${t}`;
+        body += `<tr class="kt-team-row"><td colspan="${cols}"><span style="color:${teamColor(name) || 'inherit'}">${esc(name)}</span>${inGame ? ` <span class="kt-muted">· ${plural(scores[t] ?? 0, 'round')}</span>` : ''}</td></tr>`;
+        body += playing.filter((p) => p.team === t).map((p) => playerRow(p)).join('');
+      }
+    } else {
+      body += playing.slice().sort((a, b) => (scores[b.id] ?? 0) - (scores[a.id] ?? 0)).map((p) => playerRow(p)).join('');
+    }
+    if (left.length) {
+      body += `<tr class="kt-team-row"><td colspan="${cols}" class="kt-muted">Left the game</td></tr>`;
+      body += left.map((r) => playerRow({ id: r.id, name: r.player, level: null, team: null }, 'kt-left')).join('');
+    }
+    html += playing.length || left.length
+      ? `<table class="kt-table kt-table--game">${head}<tbody>${body}</tbody></table>`
+      : `<div class="kt-empty">No one is playing yet.</div>`;
+    if (watching.length) {
+      html += `<div class="kt-watching"><span class="kt-muted">Watching:</span> ${watching.map((p) => esc(p.name)).join(', ')}</div>`;
+    }
+
+    // More stats: blocks, shots and accuracy (arrow modes), feats (if on).
+    const arrows = ARROW_MODES.has(modeKey) || rows.some((r) => r.shots || r.blocks);
+    const featsOn = setting('feats');
+    if (arrows && rows.length) {
+      html += `<button type="button" class="kt-more" id="ktMoreStats" aria-expanded="${moreStats}">${moreStats ? 'Hide more stats ▴' : 'More stats ▾'}</button>`;
+      if (moreStats) {
+        const acc = (s) => (s ? History.pct(History.accuracy(s.fired - (s.inFlight || 0), s.hits, s.blocked)) : '—');
+        html += `<table class="kt-table kt-table--more">
+          <thead><tr><th class="kt-th-player">Player</th><th title="Arrows you stopped with your own">Blocks</th><th title="Arrows fired">Shots</th><th title="Arrows that touched an enemy">Hit</th><th title="Arrows that reached no one">Miss</th><th title="Hits ÷ shots not stopped by another arrow">Acc</th>${featsOn ? '<th title="Feats">⭐</th>' : ''}</tr></thead>
+          <tbody>${rows.map((r) => {
+            const s = r.shots;
+            const flying = s?.inFlight || 0;
+            const missed = s ? s.fired - s.hits - s.blocked - flying : 0;
+            const tip = s ? `${s.fired} shots: ${s.hits} hit · ${s.blocked} blocked by an arrow · ${missed} missed${flying ? ` · ${flying} in the air` : ''}` : '';
+            return `<tr><td class="kt-td-player">${esc(r.player)}</td><td>${r.blocks || 0}</td><td title="${esc(tip)}">${s?.fired || 0}</td><td>${s?.hits || 0}</td><td>${missed}</td><td>${acc(s)}</td>${featsOn ? `<td>${kt.feats?.[r.id] || 0}</td>` : ''}</tr>`;
+          }).join('')}</tbody>
+        </table>`;
+      }
+    }
+
+    content.innerHTML = html;
+    document.getElementById('ktMoreStats')?.addEventListener('click', () => {
+      moreStats = !moreStats;
+      try { localStorage.setItem(MORE_KEY, moreStats ? '1' : '0'); } catch (_) {}
+      renderLiveTab();
+    });
   }
 
   // ── Stats tab: your career over saved games ───────────────────────────────
@@ -716,6 +753,26 @@
   outline-offset: 2px;
 }
 .kt-btn--danger { color: var(--bv-danger); border-color: var(--bv-danger); }
+.kt-room { background: var(--bv-thumb); border: 1px solid var(--bv-outline); border-radius: 10px; padding: 9px 12px; margin-bottom: 10px; }
+.kt-room-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kt-room-mode { font-size: 17px; font-weight: 700; }
+.kt-room-map { font-size: 13px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kt-player { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kt-player-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
+.kt-player-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
+.kt-player-level { font-size: 11px; color: var(--bv-muted); }
+.kt-avatar { width: 28px; height: 28px; border-radius: 50%; flex: none; object-fit: contain; }
+.kt-avatar--blank { display: inline-block; opacity: .7; }
+.kt-host { font-size: 12px; }
+.kt-me td { background: var(--bv-selected); }
+.kt-left td { opacity: .55; }
+.kt-team-row td { font-size: 12px; font-weight: 600; padding-top: 8px; border-bottom: none; text-align: left !important; }
+.kt-table--game td { vertical-align: middle; }
+.kt-td-score { font-weight: 700; color: var(--bv-gold); }
+.kt-watching { font-size: 12px; margin-top: 8px; }
+.kt-more { display: block; margin: 10px auto 0; background: none; border: none; color: var(--bv-link); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; padding: 4px 8px; }
+.kt-more:focus-visible { outline: 2px solid var(--bv-link); outline-offset: 2px; border-radius: 6px; }
+.kt-table--more { margin-top: 6px; }
 .kt-btn--icon { min-width: 30px; padding: 3px 0; font-size: 15px; line-height: 1; }
 .kt-btn.active { background: var(--bv-selected); border-color: var(--bv-link); }
 .kt-switches { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
@@ -992,7 +1049,7 @@
         </div>
       </div>
       <div class="kt-tabs" role="tablist">
-        <button type="button" class="kt-tab active" role="tab" data-tab="live">Live</button>
+        <button type="button" class="kt-tab active" role="tab" data-tab="live">Game</button>
         <button type="button" class="kt-tab" role="tab" data-tab="history">History</button>
         <button type="button" class="kt-tab" role="tab" data-tab="stats">Stats</button>
       </div>
@@ -1125,6 +1182,8 @@
         window.BonkverseMatchSummary.open(History.snapshotGame(g, kt, false), { lobby: kt.lobbyStats?.() || [] });
       }, 1500));
       bv.on('gameStart', () => window.BonkverseMatchSummary?.close());
+      // Someone joined, left or switched team: update the Game tab now.
+      bv.on('lobbyPlayers', () => { if (panel.style.display === 'block' && activeTab === 'live') setTimeout(renderLiveTab, 50); });
     }
     loadSaved().then(() => { if (activeTab === 'history') renderHistoryTab(); else if (activeTab === 'stats') renderStatsTab(); });
 
