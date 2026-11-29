@@ -144,10 +144,7 @@
 
   function showFeedEntry(entry) {
     const raw = entry.raw;
-    if (entry.kind === 'clash') {
-      addFeedRow('clash', '🏹', entry.msg);
-      return;
-    }
+    if (entry.kind === 'clash') return; // arrow-on-arrow hits aren't shown
     if (entry.kind === 'feat') {
       // Your rare feats and milestones get the big callout over the game;
       // everything else is a toast.
@@ -790,7 +787,6 @@
 .kt-feed-row--feat .kt-feed-text { white-space: normal; }
 .kt-feed-row--milestone { border-left-color: var(--bv-link); background: var(--bv-selected); }
 .kt-feed-row--milestone .kt-feed-text { white-space: normal; }
-.kt-feed-row--clash { border-left-color: var(--bv-muted); color: var(--bv-muted); }
 .kt-feed-row.kt-feed-out { opacity: 0; transform: translateX(12px); }
 @keyframes ktFeedIn {
   from { opacity: 0; transform: translateX(12px); }
