@@ -186,6 +186,9 @@
     // Lobby milestones (streaks, totals, feat counts): one room, many games.
     const milestones = bonkverse.milestones ? bonkverse.milestones.createMilestones() : null;
     // Hit / blocked / miss per arrow, confirmed pass only (for rankings later).
+    // Feats and milestones only run when the player turned Feats on (off by
+    // default, owner 2026-11-28). Shots and kills are always tracked.
+    const featsOn = () => !bonkverse.settings || bonkverse.settings.enabled('feats');
     const shotsApi = bonkverse.shots || null;
     const shotTracker = shotsApi ? shotsApi.createShotTracker() : null;
     const liveShotTracker = shotsApi ? shotsApi.createShotTracker() : null;
@@ -385,7 +388,7 @@
           else this._applyRoundEvent(ev);
         }
         if (liveShotTracker) for (const sh of liveShotTracker.step(c)) this._applyLiveShot(sh);
-        if (liveFeats) {
+        if (liveFeats && featsOn()) {
           const fresh = [];
           for (const f of liveFeats.step(c, events)) {
             const added = this._applyLiveFeat(f);
@@ -411,7 +414,7 @@
           for (const sh of shotTracker.step(c)) if (sh.type === 'shot') this._applyShot(sh);
           this._dropStaleLiveShots(c.step);
         }
-        if (confirmedFeats) {
+        if (confirmedFeats && featsOn()) {
           const missed = [];
           for (const f of confirmedFeats.step(c, events)) {
             if (this._applyConfirmedFeat(f)) missed.push(f);
@@ -569,6 +572,7 @@
       // Lobby milestones: saved with the round (not counted as feats), shown
       // like feats.
       _applyMilestones(list, rc) {
+        if (!featsOn()) return; // still counted, just not shown or saved
         for (const m of list || []) {
           const round = this._roundByRc(rc) || this._currentRound;
           const rec = { key: m.key, name: m.name, step: null, round: rc, player: null, playerName: m.player, value: m.value, tier: m.tier, stat: m.stat, feat: m.feat || null, milestone: true, confirmed: true };
