@@ -1,0 +1,72 @@
+/**
+ * Bonkverse — remember-tap.js  (MAIN world, bonk.io game frame)
+ *
+ * Notices bonk.io's remember-me token where bonk itself handles it
+ * (docs: github.com/WolfRichie/Demystify-Bonk, "Account Endpoints"):
+ *
+ *   login_legacy.php / register_legacy.php  → `rememberToken` in the answer,
+ *                                              when "Remember me" was ticked
+ *   login_auto.php                          → `rememberToken` in the request
+ *                                              (bonk's automatic login on a
+ *                                              later visit), if it succeeds
+ *
+ * and hands it to core/remember-relay.js (isolated world, same frame),
+ * which passes it to the background (background/identity.js). bonk sends
+ * these with XMLHttpRequest and a form-encoded body. Passwords are never
+ * read. Wraps the prototype once, alongside any other mod's wrapper.
+ */
+(function () {
+  if (window.__bonkverseRememberTap) return;
+  window.__bonkverseRememberTap = true;
+
+  const SCRIPT = /\/scripts\/(login_legacy|register_legacy|login_auto)\.php(\?|$)/;
+  const CHANNEL = 'bonkverse:remember';
+
+  function hand(token) {
+    if (typeof token !== 'string' || !token || token.length > 512) return;
+    window.postMessage({ channel: CHANNEL, token }, location.origin);
+  }
+
+  function field(body, name) {
+    try {
+      if (typeof body === 'string') return new URLSearchParams(body).get(name);
+      if (body && typeof body.get === 'function') return body.get(name);
+    } catch (_) {
+      /* not a body we can read */
+    }
+    return null;
+  }
+
+  const XHR = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+  if (!XHR) return;
+  const open = XHR.open;
+  const send = XHR.send;
+
+  XHR.open = function (method, url) {
+    try {
+      const m = SCRIPT.exec(String(url));
+      this.__bvRemember = m ? m[1] : null;
+    } catch (_) {
+      this.__bvRemember = null;
+    }
+    return open.apply(this, arguments);
+  };
+
+  XHR.send = function (body) {
+    const script = this.__bvRemember;
+    if (script) {
+      const sent = script === 'login_auto' ? field(body, 'rememberToken') : null;
+      this.addEventListener('load', () => {
+        let answer;
+        try {
+          answer = JSON.parse(this.responseText);
+        } catch (_) {
+          return;
+        }
+        if (!answer || answer.r !== 'success') return;
+        hand(script === 'login_auto' ? sent : answer.rememberToken);
+      });
+    }
+    return send.apply(this, arguments);
+  };
+})();

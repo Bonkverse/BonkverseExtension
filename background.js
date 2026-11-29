@@ -5,7 +5,9 @@
  * (background/identity.js). Content scripts and the popup ask it with
  * runtime messages; each kind is accepted only from where it belongs:
  *
- *   identity:rememberToken  {token}   bonk.io's top page (core/identity-watcher.js)
+ *   identity:rememberToken  {token}   bonk.io: the game frame (core/remember-relay.js,
+ *                                     from bonk's own login) or the top page
+ *                                     (core/identity-watcher.js, from storage)
  *   identity:connect        {code}    bonkverse.io/extension/connect/ (core/connect-bridge.js)
  *   identity:get                      the popup, or bonk.io (the in-game panel, read only)
  *   identity:refresh / identity:signOut   the popup
@@ -54,15 +56,15 @@ if (typeof importScripts === 'function' && !globalThis.BonkverseIdentity) {
     }
     if (sender.url.startsWith(ext.runtime.getURL(''))) return { kind: 'extension' };
     if (url.origin === 'https://bonk.io') {
-      // The top page only: the game frame has no business here.
-      return sender.frameId === 0 && url.pathname !== '/gameframe-release.html' ? { kind: 'bonk' } : null;
+      if (url.pathname === '/gameframe-release.html') return { kind: 'bonkGame' };
+      return sender.frameId === 0 ? { kind: 'bonk' } : null;
     }
     if (SITES.includes(url.origin) && url.pathname.startsWith('/extension/connect/')) return { kind: 'connect' };
     return null;
   }
 
   const handlers = {
-    'identity:rememberToken': { from: ['bonk'], run: (m) => identity.onRememberToken(m.token) },
+    'identity:rememberToken': { from: ['bonk', 'bonkGame'], run: (m) => identity.onRememberToken(m.token) },
     'identity:connect': { from: ['connect'], run: (m) => identity.connect(m.code) },
     'identity:get': { from: ['extension', 'bonk'], run: () => identity.state() },
     'identity:refresh': { from: ['extension'], run: () => identity.refresh() },

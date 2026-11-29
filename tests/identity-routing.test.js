@@ -46,14 +46,16 @@ const BONK = { url: "https://bonk.io/" };
 const POPUP = { url: EXT + "popup.html" };
 const CONNECT = { url: "https://bonkverse.io/extension/connect/" };
 
-test("a remember-me token is taken only from bonk.io's top page", async () => {
+test("a remember-me token is taken only from bonk.io (its top page or game frame)", async () => {
   const { send, ran } = background();
+  const GAME = { url: "https://bonk.io/gameframe-release.html", frameId: 3 };
   assert.deepEqual(await send({ type: "identity:rememberToken", token: "t" }, BONK), { ran: "onRememberToken" });
-  assert.equal(await send({ type: "identity:rememberToken", token: "t" }, { url: "https://bonk.io/gameframe-release.html", frameId: 3 }), "refused");
+  assert.deepEqual(await send({ type: "identity:rememberToken", token: "t" }, GAME), { ran: "onRememberToken" });
   assert.equal(await send({ type: "identity:rememberToken", token: "t" }, { url: "https://bonk.io/", frameId: 2 }), "refused");
   assert.equal(await send({ type: "identity:rememberToken", token: "t" }, CONNECT), "refused");
   assert.equal(await send({ type: "identity:rememberToken", token: "t" }, POPUP), "refused");
-  assert.equal(ran.length, 1);
+  assert.equal(ran.length, 2);
+  assert.equal(await send({ type: "identity:get" }, GAME), "refused", "the game frame only hands tokens over");
 });
 
 test("a connect code is taken only from the connect page", async () => {

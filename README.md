@@ -36,7 +36,7 @@ Game events are emitted in the game frame and forwarded to the main page over `p
 
 The extension knows which Bonkverse account you are (RFC-0007 phase 3, site ADR 0029):
 
-- **By itself:** if you're logged in on bonk.io with "Remember me", `core/identity-watcher.js` hands bonk.io's remember-me token to the background, which trades it for the extension's own key (`POST /api/ext/v1/session/`).
+- **By itself:** if you log in on bonk.io with "Remember me", bonk.io answers with a remember-me token (`login_legacy.php`), and sends it again on later visits (`login_auto.php`). `core/remember-tap.js` notices it in the game frame and `core/remember-relay.js` hands it to the background, which trades it for the extension's own key (`POST /api/ext/v1/session/`). `core/identity-watcher.js` also looks for it in bonk.io's stored cookies and storage, for a player already logged in. Endpoints: [Demystify-Bonk](https://github.com/WolfRichie/Demystify-Bonk).
 - **Otherwise:** the popup's **Connect on bonkverse.io** opens `/extension/connect/`; pressing Connect there hands `core/connect-bridge.js` a one-time code, traded for a key (`POST /api/ext/v1/connect/`).
 - **Sign out** in the popup ends every key and stops the automatic sign-in until you connect again.
 
@@ -55,6 +55,8 @@ To try it against a local site, load the dev build, run the site with `EXTENSION
 | `core/game-hooks.js` | Game frame: finds bonk's classes in `alpha2s.js` and hooks them; safe mode (adapted from Game Mode Maker, see `NOTICE`) |
 | `core/run-injectors.js` | Runs every `bonkCodeInjectors` patcher over `alpha2s.js` and starts the game |
 | `core/mod-loader.js` | Main page: starts the mods and shows the status toast |
+| `core/remember-tap.js` | Game frame (page): notices the remember-me token in bonk's login requests |
+| `core/remember-relay.js` | Isolated, game frame: hands it to the background |
 | `core/identity-watcher.js` | Isolated, bonk.io top page: hands bonk.io's remember-me token to the background; answers the page's "who am I" |
 | `core/connect-bridge.js` | Isolated, bonkverse.io's connect page: hands its one-time code to the background |
 | `background/identity.js` | Background: the Bonkverse sign-in (keys, connect, sign out, me, wear) |

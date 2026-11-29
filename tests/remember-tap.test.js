@@ -1,0 +1,68 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { makePage, load, deliverMessage } = require("./helpers/page");
+
+const plain = (v) => JSON.parse(JSON.stringify(v));
+const flush = () => new Promise((r) => setImmediate(r));
+
+/** A game frame with a fake XMLHttpRequest that answers `reply` on send. */
+function frame() {
+  const win = makePage("game");
+  const posted = [];
+  win.postMessage = (data, targetOrigin) => posted.push({ data: plain(data), targetOrigin });
+  win.XMLHttpRequest = function () {
+    this.listeners = {};
+  };
+  win.XMLHttpRequest.prototype.open = function (method, url) { this.url = url; };
+  win.XMLHttpRequest.prototype.send = function () {};
+  win.XMLHttpRequest.prototype.addEventListener = function (type, fn) { (this.listeners[type] ||= []).push(fn); };
+  load(win, "core/remember-tap.js");
+  function request(url, body, answer) {
+    const xhr = new win.XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.send(body);
+    xhr.responseText = typeof answer === "string" ? answer : JSON.stringify(answer);
+    for (const fn of xhr.listeners.load || []) fn();
+  }
+  return { win, posted, request };
+}
+
+const LEGACY = "https://bonk2.io/scripts/login_legacy.php";
+const AUTO = "https://bonk2.io/scripts/login_auto.php";
+
+test("a password login with Remember me hands over the answer's token", () => {
+  const { posted, request } = frame();
+  request(LEGACY, "username=Alice&password=secret&remember=true", { r: "success", token: "session", rememberToken: "R".repeat(77) });
+  assert.deepEqual(posted, [{ data: { channel: "bonkverse:remember", token: "R".repeat(77) }, targetOrigin: "https://bonk.io" }]);
+  assert.ok(!JSON.stringify(posted).includes("secret"), "never the password");
+});
+
+test("bonk's automatic login hands over the token it sent, once it works", () => {
+  const { posted, request } = frame();
+  request(AUTO, "rememberToken=abc123", { r: "success", token: "session" });
+  request(AUTO, "rememberToken=revoked", { r: "fail", e: "not_found" });
+  assert.deepEqual(posted.map((p) => p.data.token), ["abc123"]);
+});
+
+test("nothing without Remember me, on failures, or for other requests", () => {
+  const { posted, request } = frame();
+  request(LEGACY, "username=Alice&password=x&remember=false", { r: "success", token: "session", rememberToken: "" });
+  request(LEGACY, "username=Alice&password=x", { r: "fail", e: "password" });
+  request(LEGACY, "username=Alice&password=x", "<html>error</html>");
+  request("https://bonk2.io/scripts/map_get.php", "token=x", { r: "success", rememberToken: "nope" });
+  assert.deepEqual(posted, []);
+});
+
+test("the relay passes a token to the background once", async () => {
+  const win = makePage("game");
+  const sent = [];
+  win.chrome = { runtime: { id: "abc", sendMessage: async (m) => { sent.push(plain(m)); } } };
+  load(win, "core/remember-relay.js");
+  const data = { channel: "bonkverse:remember", token: "abc123" };
+  deliverMessage(win, { data });
+  deliverMessage(win, { data });
+  deliverMessage(win, { data, origin: "https://evil.example" });
+  deliverMessage(win, { data: { channel: "bonkverse:remember", token: 5 } });
+  await flush();
+  assert.deepEqual(sent, [{ type: "identity:rememberToken", token: "abc123" }]);
+});

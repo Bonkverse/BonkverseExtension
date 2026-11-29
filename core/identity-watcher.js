@@ -16,9 +16,11 @@
  *   request  { channel: 'bonkverse:identity', id, op: 'get' }
  *   reply    { channel: 'bonkverse:identity-reply', id, ok, value? }
  *
- * BONK: where bonk.io keeps the token isn't documented. Its client sends it
- * to login_auto.php as `rememberToken`; this reads a cookie of that name and
- * falls back to localStorage. Check on the live site if sign-ins stop.
+ * The main source is bonk's own login traffic in the game frame
+ * (core/remember-tap.js: login_legacy.php's answer, login_auto.php's
+ * request). This is the fallback for a player already logged in when the
+ * extension arrived: a cookie named `rememberToken`, then localStorage,
+ * wherever bonk.io keeps it between visits.
  */
 (function () {
   const api = globalThis.browser?.runtime?.id ? globalThis.browser : globalThis.chrome;
