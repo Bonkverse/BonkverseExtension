@@ -116,9 +116,9 @@ test("game totals and per-player K/D/A include assists", () => {
   assert.equal(H.totalAssists(snap), 1);
   assert.deepEqual(H.countRound(snap.rounds[0]), { kills: 1, assists: 1, blocks: 0, feats: 0 });
   assert.deepEqual(JSON.parse(JSON.stringify(H.playerStats(snap))), [
-    { name: "Ana", kills: 1, deaths: 0, assists: 0, blocks: 0, feats: 0 },
-    { name: "Cy", kills: 0, deaths: 1, assists: 1, blocks: 0, feats: 0 },
-    { name: "Ben", kills: 0, deaths: 1, assists: 0, blocks: 0, feats: 0 },
+    { name: "Ana", kills: 1, deaths: 0, assists: 0, blocks: 0, feats: 0, fired: 0, hits: 0, shotsBlocked: 0, accuracy: null },
+    { name: "Cy", kills: 0, deaths: 1, assists: 1, blocks: 0, feats: 0, fired: 0, hits: 0, shotsBlocked: 0, accuracy: null },
+    { name: "Ben", kills: 0, deaths: 1, assists: 0, blocks: 0, feats: 0, fired: 0, hits: 0, shotsBlocked: 0, accuracy: null },
   ]);
 });
 
@@ -176,4 +176,45 @@ test("killTimeline: old games without steps fall back to kill order", () => {
   const t = S.killTimeline(old);
   assert.equal(t.seconds, false);
   assert.deepEqual(t.series[0].points.map((p) => [p.x, p.y]), [[0, 0], [1, 1], [2, 2], [2, 2]]);
+});
+
+// ── Accuracy, 1v1, career ──────────────────────────────────────────────────
+const duel = (id, winner, startedAt, shotsA, shotsB) => ({
+  id, startedAt, meName: "Ana", winnerName: winner, winnerTeamPlayers: [], participants: ["Ana", "Ben"], oneVsOne: true, mode: { mode: "ard" },
+  rounds: [{ roundNumber: 1, kills: [{ killerName: winner, victimName: winner === "Ana" ? "Ben" : "Ana", assisterNames: [] }], blocks: [], feats: [],
+    shots: [{ name: "Ana", ...shotsA }, { name: "Ben", ...shotsB }] }],
+});
+
+test("accuracy: hits over shots not stopped by another arrow", () => {
+  assert.equal(S.accuracy(10, 3, 4), 0.5);
+  assert.equal(S.accuracy(2, 0, 2), null, "every shot blocked: no accuracy");
+  assert.equal(S.pct(0.625), "63%");
+  assert.equal(S.pct(null), "—");
+  const g = duel("a", "Ana", 1, { fired: 10, hits: 3, blocked: 4 }, { fired: 5, hits: 1, blocked: 0 });
+  const ana = S.matchStats(g).find((p) => p.name === "Ana");
+  assert.deepEqual([ana.fired, ana.hits, ana.shotsBlocked, ana.accuracy], [10, 3, 4, 0.5]);
+});
+
+test("career: wins, losses, accuracy, 1v1 and mode filters", () => {
+  const games = [
+    duel("a", "Ana", 1, { fired: 10, hits: 5, blocked: 0 }, { fired: 4, hits: 1, blocked: 0 }),
+    duel("b", "Ben", 2, { fired: 10, hits: 1, blocked: 0 }, { fired: 4, hits: 2, blocked: 0 }),
+    { ...duel("c", "Ana", 3, { fired: 0, hits: 0, blocked: 0 }, { fired: 0, hits: 0, blocked: 0 }), oneVsOne: false, participants: ["Ana", "Ben", "Cy"], mode: { mode: "b" } },
+  ];
+  const all = S.careerStats(games, "Ana");
+  assert.deepEqual([all.totals.games, all.totals.wins, all.totals.losses], [3, 2, 1]);
+  assert.equal(all.totals.accuracy, 0.3);
+  assert.equal(all.games[0].g.id, "c", "newest first");
+  const duels = S.careerStats(games, "Ana", { oneVsOne: true });
+  assert.deepEqual([duels.totals.games, duels.totals.wins, duels.totals.winRate], [2, 1, 0.5]);
+  assert.equal(S.careerStats(games, "Ana", { mode: "b" }).totals.games, 1);
+  assert.equal(S.careerStats(games, "Zed").totals.games, 0);
+  assert.deepEqual(S.myNames(games), ["Ana"]);
+});
+
+test("resultFor: teams win together; unknown without a winner", () => {
+  const g = { winnerName: "Red", winnerTeamPlayers: [{ name: "Ana" }], participants: ["Ana", "Ben"] };
+  assert.equal(S.resultFor(g, "Ana"), true);
+  assert.equal(S.resultFor(g, "Ben"), false);
+  assert.equal(S.resultFor({ ...g, winnerName: null }, "Ana"), null);
 });

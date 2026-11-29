@@ -52,11 +52,15 @@
       isTeamMode: !!g.isTeamMode,
       meName: g.meName || null,
       meTeam: g.meTeam ?? null,
+      participants: Object.keys(g.participants || {}),
+      // Two players, no teams: tagged for 1v1 stats (and rankings later).
+      oneVsOne: !g.isTeamMode && Object.keys(g.participants || {}).length === 2,
       winnerTeamPlayers: (g.winnerTeamPlayers || []).map((p) => ({ name: p.name })),
       finalScores: Object.entries(g.finalScores || {}).map(([id, score]) => ({ name: scoreName(id), score })),
       rounds: (g.rounds || []).map((r) => ({
         roundNumber: r.roundNumber,
         startStep: r.startStep ?? null,
+        shots: Object.entries(r.shots || {}).map(([id, v]) => ({ name: (r.shotNames || {})[id] ?? String(id), fired: v.fired, hits: v.hits, blocked: v.blocked })),
         endStep: r.endStep ?? null,
         state: roundState(r, g, isCurrentGame),
         winnerName: r.winnerName || null,
@@ -156,7 +160,7 @@
   function playerStats(g) {
     const by = new Map();
     const row = (name) => {
-      if (!by.has(name)) by.set(name, { name, kills: 0, deaths: 0, assists: 0, blocks: 0, feats: 0 });
+      if (!by.has(name)) by.set(name, { name, kills: 0, deaths: 0, assists: 0, blocks: 0, feats: 0, fired: 0, hits: 0, shotsBlocked: 0 });
       return by.get(name);
     };
     for (const r of g.rounds) {
@@ -168,7 +172,12 @@
       }
       for (const b of r.blocks || []) if (b.blockerName) row(b.blockerName).blocks++;
       for (const f of roundFeats(r).moments) if (f.playerName) row(f.playerName).feats++;
+      for (const sh of r.shots || []) {
+        const p = row(sh.name);
+        p.fired += sh.fired; p.hits += sh.hits; p.shotsBlocked += sh.blocked;
+      }
     }
+    for (const p of by.values()) p.accuracy = accuracy(p.fired, p.hits, p.shotsBlocked);
     return [...by.values()].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.assists - a.assists || a.name.localeCompare(b.name));
   }
 
@@ -181,7 +190,7 @@
     const rounds = roundIdx == null ? g.rounds : [g.rounds[roundIdx]].filter(Boolean);
     const by = new Map();
     const row = (name) => {
-      if (!by.has(name)) by.set(name, { name, kills: 0, deaths: 0, assists: 0, blocks: 0, feats: 0, streak: 0, bestStreak: 0, me: name === g.meName });
+      if (!by.has(name)) by.set(name, { name, kills: 0, deaths: 0, assists: 0, blocks: 0, feats: 0, fired: 0, hits: 0, shotsBlocked: 0, streak: 0, bestStreak: 0, me: name === g.meName });
       return by.get(name);
     };
     for (const r of rounds) {
@@ -196,10 +205,76 @@
       }
       for (const b of r.blocks || []) if (b.blockerName) row(b.blockerName).blocks++;
       for (const f of roundFeats(r).moments) if (f.playerName) row(f.playerName).feats++;
+      for (const sh of r.shots || []) {
+        const p = row(sh.name);
+        p.fired += sh.fired; p.hits += sh.hits; p.shotsBlocked += sh.blocked;
+      }
     }
     if (g.meName) row(g.meName);
-    const list = [...by.values()].map(({ streak, ...p }) => ({ ...p, kd: p.deaths ? p.kills / p.deaths : p.kills }));
+    const list = [...by.values()].map(({ streak, ...p }) => ({ ...p, kd: p.deaths ? p.kills / p.deaths : p.kills, accuracy: accuracy(p.fired, p.hits, p.shotsBlocked) }));
     return list.sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.assists - a.assists || a.name.localeCompare(b.name));
+  }
+
+  /** Hits ÷ shots not stopped by another arrow; null with no such shots. */
+  function accuracy(fired, hits, blocked) {
+    const aimed = (fired || 0) - (blocked || 0);
+    return aimed > 0 ? (hits || 0) / aimed : null;
+  }
+
+  /** "62%" or "—". */
+  function pct(a) {
+    return a == null ? '—' : `${Math.round(a * 100)}%`;
+  }
+
+  /**
+   * Did `name` win game `g`? true / false, or null when it can't tell (no
+   * winner, or they weren't in it). Teams: on the winning team's list.
+   */
+  function resultFor(g, name) {
+    if (!g.winnerName || !name) return null;
+    const played = (g.participants || []).includes(name) || g.meName === name;
+    if (!played) return null;
+    if (g.winnerName === name) return true;
+    if ((g.winnerTeamPlayers || []).some((p) => p.name === name)) return true;
+    return false;
+  }
+
+  /**
+   * Career numbers for one player over many saved games. `filter`:
+   * { oneVsOne: bool, mode: 'ard' | ... }. Games without that player are
+   * skipped. Returns totals plus the games used, newest first.
+   */
+  function careerStats(games, name, filter = {}) {
+    const used = [];
+    const t = { games: 0, wins: 0, losses: 0, kills: 0, deaths: 0, assists: 0, blocks: 0, feats: 0, fired: 0, hits: 0, shotsBlocked: 0, bestStreak: 0 };
+    for (const g of games) {
+      if (!g || !g.rounds) continue;
+      if (filter.oneVsOne && !g.oneVsOne) continue;
+      if (filter.mode && g.mode?.mode !== filter.mode) continue;
+      const me = matchStats(g).find((p) => p.name === name);
+      const result = resultFor(g, name);
+      if (!me && result == null) continue;
+      t.games++;
+      if (result === true) t.wins++;
+      else if (result === false) t.losses++;
+      if (me) {
+        for (const k of ['kills', 'deaths', 'assists', 'blocks', 'feats', 'fired', 'hits', 'shotsBlocked']) t[k] += me[k];
+        t.bestStreak = Math.max(t.bestStreak, me.bestStreak);
+      }
+      used.push({ g, me: me || null, result });
+    }
+    t.kd = t.deaths ? t.kills / t.deaths : t.kills;
+    t.accuracy = accuracy(t.fired, t.hits, t.shotsBlocked);
+    t.winRate = t.wins + t.losses ? t.wins / (t.wins + t.losses) : null;
+    used.sort((a, b) => (b.g.startedAt || 0) - (a.g.startedAt || 0));
+    return { totals: t, games: used };
+  }
+
+  /** Every name that played as "you" in these games, most games first. */
+  function myNames(games) {
+    const n = new Map();
+    for (const g of games) if (g?.meName) n.set(g.meName, (n.get(g.meName) || 0) + 1);
+    return [...n].sort((a, b) => b[1] - a[1]).map(([name]) => name);
   }
 
   /** Kills and deaths per round for one player: [{ round, kills, deaths }]. */
@@ -244,6 +319,7 @@
 
   return {
     STORAGE_KEY, MAX_GAMES, VERSION, matchStats, perRound, killTimeline,
+    accuracy, pct, resultFor, careerStats, myNames,
     isFinished, roundState, snapshotGame, mergeHistory,
     countRound, totalKills, totalAssists, totalBlocks, totalFeats, roundFeats, playerStats,
   };

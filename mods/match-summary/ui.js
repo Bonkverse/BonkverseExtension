@@ -25,6 +25,12 @@
   const SERIES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#9887ef'];
   const KILLS = '#338ced';
   const DEATHS = '#eb6263';
+  // Shot outcomes in one stacked bar, checked on #263845: hit and blocked are
+  // categorical hues; missed is a deliberate neutral gray (the "nothing
+  // happened" part), 3:1 against the card, and always named in the legend.
+  const HIT = '#338ced';
+  const BLOCKED = '#d28e05';
+  const MISS = '#8496A2';
   const MODE_NAMES = { b: 'Classic', bs: 'Simple', ar: 'Arrows', ard: 'Death Arrows', sp: 'Grapple', v: 'VTOL', f: 'Football' };
   const ARROW_MODES = new Set(['ar', 'ard']);
   const PART_NAMES = { kill_360: '360 kill', pad_shot: 'pad shot', pad_boost: 'pad boost', long_range: 'long range', fast_arrow: 'fast arrow', fast_target: 'fast target', from_grave: 'from the grave', wall_bounce: 'wall bounce' };
@@ -87,7 +93,7 @@
       ? (g.meName && (g.winnerName === g.meName || (g.winnerTeamPlayers || []).some((p) => p.name === g.meName)) ? 'Victory' : `${g.winnerName} won`)
       : (g.abandoned ? 'Left early' : 'In progress');
     const win = result === 'Victory';
-    const meta = [mode, plural(g.rounds.length, 'round')].filter(Boolean).join(' · ');
+    const meta = [g.oneVsOne ? '1v1' : '', mode, plural(g.rounds.length, 'round')].filter(Boolean).join(' · ');
 
     root.innerHTML = `
       <div class="bvs-card">
@@ -136,16 +142,21 @@
   function youHTML() {
     const { g, roundIdx } = view;
     const stats = H().matchStats(g, roundIdx);
-    const me = stats.find((p) => p.me) || { kills: 0, deaths: 0, assists: 0, blocks: 0, feats: 0, bestStreak: 0, kd: 0 };
+    const me = stats.find((p) => p.me) || { kills: 0, deaths: 0, assists: 0, blocks: 0, feats: 0, bestStreak: 0, kd: 0, fired: 0, hits: 0, shotsBlocked: 0, accuracy: null };
     const rank = stats.findIndex((p) => p.me) + 1;
     const arrows = ARROW_MODES.has(g.mode?.mode) || me.blocks > 0;
     const tiles = [
       ['Kills', me.kills], ['Deaths', me.deaths], ['Assists', me.assists],
       ...(arrows ? [['Blocks', me.blocks]] : []),
-      ['Feats', me.feats], ['K/D', me.kd, 1], ['Best streak', me.bestStreak],
+      ['Feats', me.feats], ['K/D', me.kd, 1],
+      ...(me.fired ? [['Accuracy', me.accuracy == null ? null : Math.round(me.accuracy * 100), 0, '%']] : []),
+      ['Best streak', me.bestStreak],
     ];
-    let html = `<div class="bvs-tiles">${tiles.map(([label, v, dec]) => `
-      <div class="bvs-tile"><div class="bvs-tile-num" data-count="${v}" data-dec="${dec || 0}">${dec ? fmt1(v) : v}</div><div class="bvs-tile-label">${label}</div></div>`).join('')}</div>`;
+    // Even rows: up to 6 in one row, else rows of 4.
+    const cols = tiles.length <= 6 ? tiles.length : 4;
+    let html = `<div class="bvs-tiles" style="grid-template-columns: repeat(${cols}, 1fr)">${tiles.map(([label, v, dec, suffix]) => v == null
+      ? `<div class="bvs-tile"><div class="bvs-tile-num">—</div><div class="bvs-tile-label">${label}</div></div>`
+      : `<div class="bvs-tile"><div class="bvs-tile-num" data-count="${v}" data-dec="${dec || 0}" data-suffix="${suffix || ''}">${dec ? fmt1(v) : v}${suffix || ''}</div><div class="bvs-tile-label">${label}</div></div>`).join('')}</div>`;
     if (rank > 0 && stats.length > 1) html += `<div class="bvs-rank">${ordinal(rank)} of ${stats.length} in kills, ${esc(scopeLabel())}</div>`;
 
     if (roundIdx == null && g.rounds.length > 1) {
@@ -153,6 +164,8 @@
     } else {
       html += section(`Your kills and deaths, ${scopeLabel()}`, momentsList(g.meName));
     }
+
+    if (me.fired) html += section(`Your shots (${me.fired})`, shotsBar(me));
 
     const mine = [];
     const milestones = [];
@@ -228,11 +241,12 @@
       html += section(`Kills over ${roundIdx == null ? 'the match' : 'the round'}`, lineChart(tl, colorOf));
     }
     const arrows = ARROW_MODES.has(g.mode?.mode) || stats.some((p) => p.blocks);
+    const shotsCol = stats.some((p) => p.fired);
     html += section('Scoreboard', `
       <table class="bvs-table">
-        <thead><tr><th>Player</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${arrows ? '<th title="Blocks">B</th>' : ''}<th title="Feats">⭐</th><th title="Kills per death">K/D</th><th title="Best kill streak">Streak</th></tr></thead>
+        <thead><tr><th>Player</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Assists">A</th>${arrows ? '<th title="Blocks">B</th>' : ''}<th title="Feats">⭐</th><th title="Kills per death">K/D</th>${shotsCol ? '<th title="Accuracy: hits ÷ shots not stopped by another arrow">Acc</th>' : ''}<th title="Best kill streak">Streak</th></tr></thead>
         <tbody>${stats.map((p) => `<tr class="${p.me ? 'bvs-me' : ''}">
-          <td>${esc(p.name)}${p.me ? ' <span class="bvs-muted">(you)</span>' : ''}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.assists}</td>${arrows ? `<td>${p.blocks}</td>` : ''}<td>${p.feats}</td><td>${fmt1(p.kd)}</td><td>${p.bestStreak}</td>
+          <td>${esc(p.name)}${p.me ? ' <span class="bvs-muted">(you)</span>' : ''}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.assists}</td>${arrows ? `<td>${p.blocks}</td>` : ''}<td>${p.feats}</td><td>${fmt1(p.kd)}</td>${shotsCol ? `<td title="${p.hits} hit · ${p.shotsBlocked} blocked · ${p.fired - p.hits - p.shotsBlocked} missed">${H().pct(p.accuracy)}</td>` : ''}<td>${p.bestStreak}</td>
         </tr>`).join('')}</tbody>
       </table>`);
     if (lobby.length) {
@@ -244,6 +258,29 @@
         </table>`);
     }
     return html;
+  }
+
+  // One stacked bar: hit · blocked · missed, with a legend and values.
+  function shotsBar(p) {
+    const missed = Math.max(0, p.fired - p.hits - p.shotsBlocked);
+    const parts = [['Hit', p.hits, HIT], ['Blocked by an arrow', p.shotsBlocked, BLOCKED], ['Missed', missed, MISS]];
+    const total = Math.max(1, p.fired);
+    const h = 22;
+    let x = 0;
+    let svg = '';
+    const live = parts.filter(([, v]) => v > 0);
+    live.forEach(([label, v, c], i) => {
+      const w = (v / total) * W;
+      const gap = i < live.length - 1 ? 2 : 0; // 2px surface gap between segments
+      const r = 4;
+      const first = i === 0, last = i === live.length - 1;
+      const x0 = x, x1 = x + w - gap;
+      const d = `M${x0 + (first ? r : 0)},0H${x1 - (last ? r : 0)}${last ? `Q${x1},0 ${x1},${r}V${h - r}Q${x1},${h} ${x1 - r},${h}` : `V${h}`}H${x0 + (first ? r : 0)}${first ? `Q${x0},${h} ${x0},${h - r}V${r}Q${x0},0 ${x0 + r},0` : `V0`}Z`;
+      svg += `<path d="${d}" fill="${c}"/><rect x="${x0}" y="0" width="${w}" height="${h}" fill="transparent" data-tip="${esc(`${label}: ${v} of ${p.fired} (${Math.round((v / total) * 100)}%)`)}"/>`;
+      x += w;
+    });
+    const acc = p.accuracy == null ? '' : ` · accuracy ${Math.round(p.accuracy * 100)}% (hits ÷ shots not blocked)`;
+    return `${legend(parts.map(([l, v, c]) => [`${l} ${v}`, c]))}<svg class="bvs-chart" viewBox="0 0 ${W} ${h}" role="img" aria-label="Shots: hit, blocked, missed">${svg}</svg><div class="bvs-rank">${p.hits} of ${p.fired} arrows hit${acc}</div>`;
   }
 
   function section(title, body) {
@@ -400,14 +437,15 @@
     root.querySelectorAll('[data-count]').forEach((el, i) => {
       const to = Number(el.dataset.count);
       const dec = Number(el.dataset.dec);
+      const suffix = el.dataset.suffix || '';
       if (reduce || !to) return;
       const start = performance.now() + i * 60;
       const ms = 650;
-      el.textContent = dec ? (0).toFixed(1) : '0';
+      el.textContent = (dec ? (0).toFixed(1) : '0') + suffix;
       const tick = (now) => {
         const t = Math.max(0, Math.min(1, (now - start) / ms));
         const v = to * (1 - Math.pow(1 - t, 3));
-        el.textContent = dec ? fmt1(v) : String(Math.round(v));
+        el.textContent = (dec ? fmt1(v) : String(Math.round(v))) + suffix;
         if (t < 1 && el.isConnected) requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
@@ -428,7 +466,7 @@
   --bv-page: #192630; --bv-card: #263845; --bv-header: #2A4054; --bv-outline: #405464;
   --bv-control-border: #83949E; --bv-text: #E7ECEE; --bv-muted: #B3BEC4; --bv-link: #8BD2C5;
   --bv-selected: #314B4C; --bv-gold: #E5BF68;
-  position: fixed; inset: 0; z-index: 100002; display: flex; align-items: center; justify-content: center;
+  position: fixed; inset: 0; z-index: 2147483647; /* above the Kill Tracker panel (same z, added later) */ display: flex; align-items: center; justify-content: center;
   background: rgba(10, 16, 22, .55); font-family: 'Jost', system-ui, sans-serif; color: var(--bv-text);
   animation: bvs-fade .2s ease-out both;
 }
