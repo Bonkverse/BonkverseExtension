@@ -225,16 +225,18 @@ function arrowGame({ mo = "ard", tea = false, teams = {} } = {}) {
 
 // An arrow from x=20 flying left at 30 m/s, a little above the ground, is
 // heading for player 0 at x=0 (about 0.67 s away).
-const towardZero = (did, fte = 140) => ({ x: 19, y: -3, xv: -30, yv: -1.6, fte, did, team: 1, type: "arrow" });
+// An arrow 4 m to the right of player 0 (at x=0), flying left at 30 m/s:
+// close and closing in.
+const towardZero = (did, fte = 140) => ({ x: 4, y: -1, xv: -30, yv: 0, fte, did, team: 1, type: "arrow" });
 
 test("predictTarget: an arrow flying at a player is heading for them", () => {
   const state = { discs: { 0: { x: 0, y: 0, xv: 0, yv: 0, team: 1 }, 1: { x: 20, y: 0, team: 1 } } };
-  assert.equal(predictTarget(towardZero(1), state, { tea: false }), 0);
-  const away = { ...towardZero(1), xv: 30 };
-  assert.equal(predictTarget(away, state, { tea: false }), null);
+  const arrow = { x: 19, y: -3, xv: -30, yv: -1.6, fte: 140, did: 1, team: 1 };
+  assert.equal(predictTarget(arrow, state, { tea: false }), 0);
+  assert.equal(predictTarget({ ...arrow, xv: 30 }, state, { tea: false }), null);
 });
 
-test("block: your arrow stops an enemy arrow heading for you", () => {
+test("block: your arrow stops an enemy arrow close to you and coming at you", () => {
   const g = arrowGame();
   g.step({ projectiles: [null, towardZero(1)] }); // state before the clash: player 1's arrow at index 1
   g.step({ arrowClashes: [{ a: 0, b: 1, ia: 0, ib: 1 }] });
@@ -251,7 +253,7 @@ test("block: stopping an arrow aimed at a teammate counts in team games", () => 
   assert.deepEqual([b.blocker, b.shooter, b.target], [2, 1, 0]);
 });
 
-test("no block: the arrow wasn't heading for you or a teammate", () => {
+test("no block: the arrow was moving away", () => {
   const g = arrowGame();
   g.step({ projectiles: [null, { ...towardZero(1), xv: 30 }] }); // flying away
   g.step({ arrowClashes: [{ a: 0, b: 1, ia: 0, ib: 1 }] });
@@ -297,21 +299,27 @@ test("a clash before the killing arrow was fired (reused index) doesn't count", 
   assert.deepEqual(g.events.find((e) => e.type === "kill").assisters, []);
 });
 
-test("every arrow clash is reported, with where each arrow was heading", () => {
+test("every arrow clash is reported, with the closest player to each arrow", () => {
   const g = arrowGame();
-  const mine = { x: 1, y: -3, xv: 30, yv: -1.6, fte: 140, did: 0, team: 1 }; // player 0 shooting at player 1
+  const mine = { x: 16, y: -1, xv: 30, yv: 0, fte: 140, did: 0, team: 1 }; // 4 m from player 1, coming at them
   g.step({ projectiles: [mine, towardZero(1)] });
   g.step({ arrowClashes: [{ a: 0, b: 1, ia: 0, ib: 1 }] });
   const c = g.events.find((e) => e.type === "clash");
-  assert.deepEqual([c.a, c.b, c.aHeading, c.bHeading], [0, 1, 1, 0]);
-  assert.deepEqual(c.found, { a: true, b: true });
+  assert.deepEqual([c.a, c.b, c.aNearest.id, c.bNearest.id], [0, 1, 1, 0]);
+  assert.equal(c.aNearest.closing, true);
+  assert.ok(Math.abs(c.bNearest.dist - Math.hypot(4, 1)) < 1e-9);
 });
 
-test("a block is found far from the target (arrow seconds away, not just 1 s)", () => {
+test("no block yet when the enemy arrow is still far away (over 6 m)", () => {
   const g = arrowGame();
-  // Player 1 at x=60 fires at player 0 (x=0): about 2 s away at 30 m/s.
-  const far = { x: 58, y: -3, xv: -30, yv: -18.5, fte: 145, did: 1, team: 1 };
-  g.step({ projectiles: [null, far], discs: { 0: g.disc(0, 0), 1: g.disc(1, 60) } });
-  g.step({ arrowClashes: [{ a: 0, b: 1, ia: 0, ib: 1 }], discs: { 0: g.disc(0, 0), 1: g.disc(1, 60) } });
-  assert.equal(g.events.filter((e) => e.type === "block").length, 1);
+  g.step({ projectiles: [null, { ...towardZero(1), x: 10 }] }); // 10 m out
+  g.step({ arrowClashes: [{ a: 0, b: 1, ia: 0, ib: 1 }] });
+  assert.equal(g.events.filter((e) => e.type === "block").length, 0);
+});
+
+test("the block event says how close the arrow got", () => {
+  const g = arrowGame();
+  g.step({ projectiles: [null, towardZero(1)] });
+  g.step({ arrowClashes: [{ a: 0, b: 1, ia: 0, ib: 1 }] });
+  assert.equal(g.events.find((e) => e.type === "block").distance, 4.1);
 });
