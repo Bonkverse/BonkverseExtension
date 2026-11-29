@@ -655,6 +655,35 @@
         bonkverse.emit('shot', { player: sh.player, playerName: this.getName(sh.player), outcome: sh.outcome, round: round?.roundNumber ?? null, step: sh.step });
       },
 
+      /**
+       * What the Game view shows at a glance: mode, map, host, and everyone in
+       * the room (name, level, team, guest), live from bonk's own player list.
+       */
+      lobbyInfo() {
+        const a = window.__bvLobbyArgs;
+        const engine = window.__bvNetworkEngine;
+        if (!a?.playerList) return null;
+        const gs = a.settings || {};
+        const m = gs.map?.m || {};
+        const players = [];
+        a.playerList.forEach((p, id) => {
+          if (!p) return;
+          players.push({ id, name: p.userName, level: p.level ?? null, guest: !!p.guest, team: p.team ?? null });
+        });
+        let localId = null;
+        try { localId = engine?.getLSID?.() ?? null; } catch (_) {}
+        return {
+          mode: gs.mo ?? null,
+          mapName: m.n || null,
+          mapAuthor: m.a || null,
+          teams: !!gs.tea,
+          winLimit: gs.wl ?? null,
+          hostId: engine?.hostID ?? null,
+          localId,
+          players,
+        };
+      },
+
       /** Lobby totals per player (milestones), for the match summary. */
       lobbyStats() {
         return milestones ? milestones.stats() : [];
@@ -1192,9 +1221,21 @@ if (window.__bonkversePostHook) {
       if (!window.NewBonkLobby) return;
       const _LobbyOLD = window.NewBonkLobby;
 
+      // new Lobby(networkEngine, playerList, gameSettings, token): bonk keeps
+      // one live playerList and calls lobby.updatePlayers() on every join,
+      // leave, team change and ready (seen in the deobfuscated build).
       window.NewBonkLobby = function (...args) {
         const lobby = new _LobbyOLD(...args);
         window.__bvLobby = lobby;
+        window.__bvLobbyArgs = { playerList: args[1], settings: args[2] };
+        const _playersOLD = lobby.updatePlayers?.bind(lobby);
+        if (_playersOLD) {
+          lobby.updatePlayers = function (...pArgs) {
+            const result = _playersOLD(...pArgs);
+            try { bonkverse.emit('lobbyPlayers', {}); } catch (_) {}
+            return result;
+          };
+        }
         const _updateOLD = lobby.updateGameSettings?.bind(lobby);
         if (_updateOLD) {
           lobby.updateGameSettings = function (...uArgs) {
