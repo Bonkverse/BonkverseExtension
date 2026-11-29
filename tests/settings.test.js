@@ -11,7 +11,8 @@ function fresh() {
 
 test("new players start quiet: only kill messages (and the ways to open the panel) on", () => {
   const { S } = fresh();
-  const on = S.DEFINITIONS.filter((d) => S.get(d.key)).map((d) => d.key);
+  const on = S.DEFINITIONS.filter((d) => d.type !== "choice" && S.get(d.key)).map((d) => d.key);
+  assert.equal(S.get("theme"), "bonkverse");
   assert.deepEqual(on, ["killFeed", "topBarButton", "tabKey"]);
 });
 

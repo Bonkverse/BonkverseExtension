@@ -204,6 +204,15 @@
         group = d.group;
         html += `<div class="kt-section-label">${esc(group)}</div><div class="kt-switches">`;
       }
+      if (d.type === 'choice') {
+        const cur = S.get(d.key);
+        html += `
+        <div class="kt-switch kt-choice">
+          <span class="kt-switch-text"><span class="kt-switch-label">${esc(d.label)}</span><span class="kt-switch-help">${esc(d.help)}</span></span>
+          <span class="kt-seg" role="radiogroup" aria-label="${esc(d.label)}">${d.options.map(([v, label]) => `<button type="button" role="radio" aria-checked="${v === cur}" class="kt-seg-btn${v === cur ? ' active' : ''}" data-choice="${esc(d.key)}" data-value="${esc(v)}">${esc(label)}</button>`).join('')}</span>
+        </div>`;
+        continue;
+      }
       const blocked = d.needs && !S.enabled(d.needs);
       const on = !!S.get(d.key);
       html += `
@@ -232,6 +241,13 @@
         container.querySelector(`[data-setting="${input.dataset.setting}"]`)?.focus({ preventScroll: true });
       });
     });
+    container.querySelectorAll('[data-choice]').forEach((b) => b.addEventListener('click', () => {
+      const body = document.getElementById('ktBody');
+      const y = body ? body.scrollTop : 0;
+      S.set(b.dataset.choice, b.dataset.value);
+      renderSettings();
+      if (body) body.scrollTop = y;
+    }));
     document.getElementById('ktSettingsBack').addEventListener('click', () => closeSettings());
     document.getElementById('ktResetGame').addEventListener('click', () => { getTracker()?.reset(); });
     document.getElementById('ktResetSettings').addEventListener('click', () => { S.resetAll(); renderSettings(); });
@@ -813,6 +829,11 @@
 .kt-switch input:checked + .kt-toggle { background: var(--bv-link); }
 .kt-switch input:checked + .kt-toggle::after { transform: translateX(18px); background: var(--bv-page); }
 .kt-switch input:focus-visible + .kt-toggle { outline: 2px solid var(--bv-link); outline-offset: 2px; }
+.kt-choice { cursor: default; }
+.kt-seg { display: inline-flex; flex: none; border: 1px solid var(--bv-control-border); border-radius: 9px; overflow: hidden; }
+.kt-seg-btn { background: transparent; border: none; color: var(--bv-text); font-size: 13px; font-weight: 600; padding: 5px 10px; cursor: pointer; }
+.kt-seg-btn.active { background: var(--bv-link); color: var(--bv-page); }
+.kt-seg-btn:focus-visible { outline: 2px solid var(--bv-link); outline-offset: -2px; }
 .kt-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .kt-btn--wide { display: block; width: 100%; margin: 0 0 10px; padding: 8px; font-size: 14px; }
 
