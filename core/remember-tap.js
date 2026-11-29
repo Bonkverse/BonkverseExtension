@@ -29,7 +29,14 @@
 
   function field(body, name) {
     try {
-      if (typeof body === 'string') return new URLSearchParams(body).get(name);
+      if (typeof body === 'string') {
+        // Form-encoded, as bonk sends it; JSON just in case that changes.
+        if (/^\s*\{/.test(body)) {
+          const value = JSON.parse(body)[name];
+          return typeof value === 'string' ? value : null;
+        }
+        return new URLSearchParams(body).get(name);
+      }
       if (body && typeof body.get === 'function') return body.get(name);
     } catch (_) {
       /* not a body we can read */

@@ -44,6 +44,13 @@ test("bonk's automatic login hands over the token it sent, once it works", () =>
   assert.deepEqual(posted.map((p) => p.data.token), ["abc123"]);
 });
 
+test("bonk's automatic login is read from a JSON or FormData body too", () => {
+  const { win, posted, request } = frame();
+  request(AUTO, JSON.stringify({ rememberToken: "from-json" }), { r: "success" });
+  request(AUTO, { get: (k) => (k === "rememberToken" ? "from-form" : null) }, { r: "success" });
+  assert.deepEqual(posted.map((p) => p.data.token), ["from-json", "from-form"]);
+});
+
 test("nothing without Remember me, on failures, or for other requests", () => {
   const { posted, request } = frame();
   request(LEGACY, "username=Alice&password=x&remember=false", { r: "success", token: "session", rememberToken: "" });
