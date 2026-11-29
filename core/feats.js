@@ -52,6 +52,12 @@
     top_speed: 'Top speed',
   };
 
+  // Short names for trick parts inside a combo ("360 kill + wall bounce").
+  const PART_NAMES = { kill_360: '360 kill', wall_bounce: 'wall bounce', long_range: 'long range', from_grave: 'from the grave' };
+  function partName(key) {
+    return PART_NAMES[key] || key;
+  }
+
   function featName(key, level) {
     const n = NAMES[key];
     if (Array.isArray(n)) {
@@ -270,5 +276,5 @@
     return { step, reset, rules };
   }
 
-  return { createFeatDetector, DEFAULT_FEAT_RULES, featName, angleDelta };
+  return { createFeatDetector, DEFAULT_FEAT_RULES, featName, partName, PART_NAMES, angleDelta };
 });

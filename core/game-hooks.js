@@ -524,7 +524,7 @@
         for (const [player, fs] of byPlayer) {
           const name = this.getName(player);
           const combo = fs.find((f) => f.key === 'trick_combo');
-          const parts = combo ? combo.parts.map((k) => featsApi.featName(k)) : null;
+          const parts = combo ? combo.parts.map((k) => featsApi.partName(k)) : null;
           const others = fs.filter((f) => !(combo && (f.key === 'trick_combo' || combo.parts.includes(f.key))));
           const texts = [];
           if (combo) texts.push(`${combo.name}: ${parts.join(' + ')}`);

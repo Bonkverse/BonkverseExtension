@@ -250,7 +250,7 @@ test("feats: one toast for a trick combo, confirmed once, saved in the round", (
   for (const s of steps) kt.onHeadStep(s);
   const toasts = kt.pendingFeedEvents.slice(before).filter((e) => e.kind === "feat");
   assert.equal(toasts.length, 1);
-  assert.match(toasts[0].msg, /^Ana · Triple trick: 360 kill \+ Wall-bounce kill \+ Long-range kill$/);
+  assert.match(toasts[0].msg, /^Ana · Triple trick: 360 kill \+ wall bounce \+ long range$/);
   for (const s of steps) kt.onConfirmedStep(s);
   const round = kt._currentRound;
   assert.ok(round.feats.length >= 4);
