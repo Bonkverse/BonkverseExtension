@@ -335,7 +335,7 @@
       ctx.setLineDash([]);
     }
 
-    // Players: velocity arrow, bow tick, label underneath.
+    // Players: velocity arrow, bow tick, label above.
     for (const p of f.players) {
       const cx = sx(p.x), cy = sy(p.y), r = px; // a disc has a 1 m radius
       const vx = p.xv * px * 0.25, vy = p.yv * px * 0.25; // a quarter second of travel
@@ -353,7 +353,8 @@
       }
       const lines = [[`${fmt(p.speed)} m/s · ${p.bow ?? '—'}°`, TEXT]];
       if (p.draw > 0) lines.push([`draw ${p.draw}% → ${fmt(p.arrowSpeed, 0)} m/s`, GOLD]);
-      label(ctx, cx, cy + r + 16, lines);
+      // Above the disc: bonk writes the player's name just under it.
+      label(ctx, cx, cy - r - 12 - lines.length * 13 - 6, lines);
     }
 
     // Arrows: label above.
