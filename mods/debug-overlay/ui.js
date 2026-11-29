@@ -86,7 +86,7 @@
 .dbg-sub b { color: var(--bv-text); font-weight: 500; }
 
 .dbg-bow { flex: none; display: flex; align-items: center; gap: 4px; color: var(--bv-muted); font-size: 12px; min-width: 52px; justify-content: flex-end; }
-.dbg-bow svg { display: block; }
+#bonkDebugOverlay .dbg-bow svg { display: block; position: static; inset: auto; margin: 0; width: 18px; height: 18px; max-width: none; transform: none; flex: none; }
 
 .dbg-bar { margin-top: 5px; height: 4px; border-radius: 2px; background: var(--bv-outline); overflow: hidden; }
 .dbg-bar > i { display: block; height: 100%; border-radius: 2px; background: var(--bv-link); }
@@ -242,7 +242,7 @@
     setInterval(() => {
       syncTracker();
       if (on && panel && Date.now() - lastFrameAt > 2000) {
-        panel.querySelector('.dbg-body').innerHTML = '<span class="dbg-muted">Waiting for a game…</span>';
+        panel.querySelector('.dbg-body').innerHTML = '<div class="dbg-label">Debug</div><div class="dbg-empty" style="margin-top:6px">Waiting for a game…</div>';
       }
     }, 500);
   }
