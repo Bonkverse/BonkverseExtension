@@ -186,7 +186,9 @@
     // Lobby milestones (streaks, totals, feat counts): one room, many games.
     const milestones = bonkverse.milestones ? bonkverse.milestones.createMilestones() : null;
     // Hit / blocked / miss per arrow, confirmed pass only (for rankings later).
-    const shotTracker = bonkverse.shots ? bonkverse.shots.createShotTracker() : null;
+    const shotsApi = bonkverse.shots || null;
+    const shotTracker = shotsApi ? shotsApi.createShotTracker() : null;
+    const liveShotTracker = shotsApi ? shotsApi.createShotTracker() : null;
     const confirmed = stepsApi.createConfirmedSteps({
       onHead: (c) => tracker.onHeadStep(c),
       onStep: (c) => tracker.onConfirmedStep(c),
@@ -215,6 +217,7 @@
       blocks: {},
       feats: {},            // player → feats this game (moments, not records)
       shots: {},            // player → { fired, hits, blocked } this game (confirmed)
+      _liveShots: new Map(),  // "player:firedStep" → live arrow not yet confirmed
       teamKills: {},
       scores: [],          // indexed by score slot (player id in FFA, team id in teams)
       roundNumber: 0,
@@ -275,7 +278,7 @@
       },
 
       getRows() {
-        const ids = new Set([...Object.keys(this.kills), ...Object.keys(this.deaths), ...Object.keys(this.assists), ...Object.keys(this.blocks), ...Object.keys(this.shots)]);
+        const ids = new Set([...Object.keys(this.kills), ...Object.keys(this.deaths), ...Object.keys(this.assists), ...Object.keys(this.blocks), ...Object.keys(this.shots), ...[...this._liveShots.values()].map((l) => String(l.player))]);
         return [...ids]
           .map((id) => ({
             id: Number(id),
@@ -284,7 +287,7 @@
             deaths: this.deaths[id] || 0,
             assists: this.assists[id] || 0,
             blocks: this.blocks[id] || 0,
-            shots: this.shots[id] ? { ...this.shots[id] } : null,
+            shots: this._shotsFor(id),
           }))
           .filter((r) => r.kills || r.deaths || r.assists || r.blocks || r.shots)
           .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.assists - a.assists || a.player.localeCompare(b.player));
@@ -297,6 +300,7 @@
         this.blocks = {};
         this.feats = {};
         this.shots = {};
+        this._liveShots = new Map();
         this.teamKills = {};
         this.scores = [];
         this.roundNumber = 0;
@@ -380,6 +384,7 @@
           else if (ev.type === 'clash') this._noteClash(ev);
           else this._applyRoundEvent(ev);
         }
+        if (liveShotTracker) for (const sh of liveShotTracker.step(c)) this._applyLiveShot(sh);
         if (liveFeats) {
           const fresh = [];
           for (const f of liveFeats.step(c, events)) {
@@ -402,7 +407,10 @@
           else this._applyRoundEvent(ev);
         }
         this._noteParticipants(c.state);
-        if (shotTracker) for (const sh of shotTracker.step(c)) this._applyShot(sh);
+        if (shotTracker) {
+          for (const sh of shotTracker.step(c)) if (sh.type === 'shot') this._applyShot(sh);
+          this._dropStaleLiveShots(c.step);
+        }
         if (confirmedFeats) {
           const missed = [];
           for (const f of confirmedFeats.step(c, events)) {
@@ -584,8 +592,48 @@
         }
       },
 
+      // ── Shots, live: fired and hits show at once (owner, 2026-11-28) ──────
+      // A live arrow waits in _liveShots until the confirmed pass settles it
+      // (same player and fire step). The Live table adds the waiting ones to
+      // the confirmed counts; History and Stats use confirmed counts only.
+      _applyLiveShot(sh) {
+        const key = shotsApi.shotKey(sh.player, sh.firedStep);
+        if (sh.type === 'fire') {
+          if (!this._liveShots.has(key)) this._liveShots.set(key, { player: sh.player, firedStep: sh.firedStep, hit: false, outcome: null });
+          return;
+        }
+        const live = this._liveShots.get(key);
+        if (!live) return;
+        if (sh.type === 'hit') live.hit = true;
+        else if (sh.type === 'shot') live.outcome = sh.outcome;
+      },
+
+      // A live arrow the confirmed pass never saw by the time it must have
+      // finished was undone by a rollback: drop it.
+      _dropStaleLiveShots(confirmedStep) {
+        for (const [key, live] of this._liveShots) {
+          if (confirmedStep > live.firedStep + shotsApi.ARROW_LIFE + 5) this._liveShots.delete(key);
+        }
+      },
+
+      // Confirmed counts plus live arrows still waiting: { fired, hits,
+      // blocked, inFlight }, or null.
+      _shotsFor(id) {
+        const conf = this.shots[id];
+        const s = { fired: conf?.fired || 0, hits: conf?.hits || 0, blocked: conf?.blocked || 0, inFlight: 0 };
+        for (const live of this._liveShots.values()) {
+          if (live.player !== Number(id)) continue;
+          s.fired++;
+          if (live.hit || live.outcome === 'hit') s.hits++;
+          else if (live.outcome === 'blocked') s.blocked++;
+          else if (!live.outcome) s.inFlight++;
+        }
+        return s.fired ? s : null;
+      },
+
       // One arrow's outcome: counted for the game and the round it was fired in.
       _applyShot(sh) {
+        this._liveShots.delete(shotsApi.shotKey(sh.player, sh.firedStep));
         const add = (map) => {
           const s = (map[sh.player] ||= { fired: 0, hits: 0, blocked: 0 });
           s.fired++;
@@ -1256,6 +1304,7 @@ if (window.__bonkversePostHook) {
       confirmedFeats?.reset();
       liveFeats?.reset();
       shotTracker?.reset();
+      liveShotTracker?.reset();
       tracker.startNewGame({ players, settings, joinedMidGame });
       tracker.localId = localId ?? null;
       if (tracker._currentGame && localId != null) {

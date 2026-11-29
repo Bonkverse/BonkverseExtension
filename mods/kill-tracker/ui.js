@@ -241,15 +241,17 @@
 
     const showBlocks = ARROW_MODES.has(mode?.mode) || rows.some((r) => r.blocks);
     const showAcc = ARROW_MODES.has(mode?.mode) || rows.some((r) => r.shots);
-    const acc = (s) => (s ? History.pct(History.accuracy(s.fired, s.hits, s.blocked)) : '—');
+    // Arrows still in the air aren't counted against accuracy yet.
+    const acc = (s) => (s ? History.pct(History.accuracy(s.fired - (s.inFlight || 0), s.hits, s.blocked)) : '—');
     // Shots · hits · misses · accuracy. Blocked arrows (stopped by another
     // arrow) are neither a hit nor a miss: they show in the Shots tooltip.
     const shotCells = (s) => {
       if (!s) return '<td class="kt-td-num">0</td><td class="kt-td-num">0</td><td class="kt-td-num">0</td><td class="kt-td-acc">—</td>';
-      const missed = s.fired - s.hits - s.blocked;
-      return `<td class="kt-td-num" title="${s.fired} shots: ${s.hits} hit · ${s.blocked} blocked by an arrow · ${missed} missed">${s.fired}</td><td class="kt-td-num">${s.hits}</td><td class="kt-td-num">${missed}</td><td class="kt-td-acc">${acc(s)}</td>`;
+      const flying = s.inFlight || 0;
+      const missed = s.fired - s.hits - s.blocked - flying;
+      return `<td class="kt-td-num" title="${s.fired} shots: ${s.hits} hit · ${s.blocked} blocked by an arrow · ${missed} missed${flying ? ` · ${flying} in the air` : ''}">${s.fired}</td><td class="kt-td-num">${s.hits}</td><td class="kt-td-num">${missed}</td><td class="kt-td-acc">${acc(s)}</td>`;
     };
-    const shotHeads = '<th title="Arrows fired (hover a number for blocked)">Shots</th><th title="Arrows that touched an enemy">Hit</th><th title="Arrows that reached no one and weren\'t stopped by another arrow">Miss</th><th title="Accuracy: hits ÷ shots not stopped by another arrow (updates about 3 s behind)">Acc</th>';
+    const shotHeads = '<th title="Arrows fired (hover a number for blocked)">Shots</th><th title="Arrows that touched an enemy">Hit</th><th title="Arrows that reached no one and weren\'t stopped by another arrow">Miss</th><th title="Accuracy: hits ÷ shots not stopped by another arrow ">Acc</th>';
     let table;
     if (rows.length) {
       table = `
