@@ -6,20 +6,100 @@
 }
 
 body {
-  width: 220px;
-  padding: 15px;
+  width: 260px;
+  margin: 0;
+  padding: 14px 16px 12px;
   font-family: "Jost", system-ui, sans-serif;
+  font-size: 14px;
   background: #1a2733;
-  color: white;
-  text-align: center;
+  color: #eef3f7;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 
 h1 {
-  margin-top: 0;
-  font-size: 20px;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
 }
 
-#status {
+#account {
+  background: #22313f;
+  border-radius: 10px;
+  padding: 12px;
+}
+
+#account p {
+  margin: 0 0 8px;
+  line-height: 1.35;
+}
+
+.status {
+  font-size: 15px;
+}
+
+.muted {
+  color: #a9b8c6;
+  font-size: 13px;
+}
+
+.note {
+  color: #f3c77a;
+  font-size: 12px;
+  margin-top: 8px !important;
+  margin-bottom: 0 !important;
+}
+
+.btn {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border: 1px solid #3c5163;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: #2b3d4e;
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.btn--primary {
+  background: #4fb3a0;
+  border-color: #4fb3a0;
+  color: #0f1a22;
+}
+
+.btn--primary:hover {
+  background: #5cc4b0;
+}
+
+footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
   margin-top: 10px;
-  font-size: 14px;
+  color: #7f909f;
+  font-size: 11px;
+}
+
+kbd {
+  font-family: inherit;
+  border: 1px solid #3c5163;
+  border-radius: 4px;
+  padding: 0 4px;
 }

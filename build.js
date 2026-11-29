@@ -25,7 +25,14 @@ const DEV_ONLY_DIRS = ["mods/tournament"];
 
 // Files and folders copied into every build.
 const FILES = ["background.js", "boot.js", "rules.json", "popup.html", "popup.js", "popup.css", "NOTICE"];
-const DIRS = ["icons", "core", "mods", "fonts"];
+const DIRS = ["icons", "background", "core", "mods", "fonts"];
+
+// Background scripts in load order. Chrome's service worker loads the
+// rest itself (importScripts in background.js); Firefox gets the list.
+const BACKGROUND_SCRIPTS = ["background/identity.js", "background.js"];
+
+// Dev builds also talk to a local Bonkverse (`manage.py runserver`).
+const isDevHost = (pattern) => pattern.startsWith("http://localhost");
 
 function readSourceManifest() {
   return JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
@@ -50,11 +57,13 @@ function buildManifest(source, target, opts = {}) {
     }
     for (const cs of m.content_scripts || []) {
       if (cs.js) cs.js = cs.js.filter((f) => !isDevOnly(f));
+      if (cs.matches) cs.matches = cs.matches.filter((p) => !isDevHost(p));
     }
+    m.host_permissions = (m.host_permissions || []).filter((p) => !isDevHost(p));
   }
 
   if (target === "firefox") {
-    m.background = { scripts: [m.background.service_worker] };
+    m.background = { scripts: BACKGROUND_SCRIPTS };
     m.browser_specific_settings = {
       // 128: first Firefox with MAIN-world content scripts (RFC-0007 5.1).
       gecko: { id: "bonkverse@bonkverse.io", strict_min_version: "128.0" },
@@ -117,4 +126,4 @@ if (require.main === module) {
   for (const t of targets) build(t, { dev });
 }
 
-module.exports = { buildManifest, DEV_ONLY_DIRS };
+module.exports = { buildManifest, DEV_ONLY_DIRS, BACKGROUND_SCRIPTS };

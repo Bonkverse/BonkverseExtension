@@ -1,13 +1,25 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <title>Bonkverse</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
-  <h1>Bonkverse</h1>
-  <div id="status">Loading...</div>
+  <header>
+    <img src="icons/icon32.png" alt="" width="24" height="24" />
+    <h1>Bonkverse</h1>
+  </header>
+
+  <section id="account" aria-live="polite">
+    <p class="muted">Checking…</p>
+  </section>
+
+  <footer>
+    <span id="version"></span>
+    <span class="hint">Press <kbd>Tab</kbd> in bonk.io for the panel</span>
+  </footer>
+
   <script src="popup.js"></script>
 </body>
 </html>

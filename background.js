@@ -1,3 +1,85 @@
-chrome.runtime.onInstalled.addListener(() => {
-    console.log("Bonkverse installed");
-});
+/**
+ * Bonkverse — background.js
+ *
+ * The only place that talks to Bonkverse with the extension's key
+ * (background/identity.js). Content scripts and the popup ask it with
+ * runtime messages; each kind is accepted only from where it belongs:
+ *
+ *   identity:rememberToken  {token}   bonk.io: the game frame (core/remember-relay.js,
+ *                                     from bonk's own login) or the top page
+ *                                     (core/identity-watcher.js, from storage)
+ *   identity:connect        {code}    bonkverse.io/extension/connect/ (core/connect-bridge.js)
+ *   identity:get                      the popup, or bonk.io (the in-game panel, read only)
+ *   identity:refresh / identity:signOut   the popup
+ *
+ * Chrome runs this as a service worker (importScripts below); Firefox loads
+ * background/identity.js first as a background script (build.js).
+ */
+if (typeof importScripts === 'function' && !globalThis.BonkverseIdentity) {
+  importScripts('background/identity.js');
+}
+
+(function () {
+  const ext = globalThis.browser?.runtime?.id ? globalThis.browser : globalThis.chrome;
+  const manifest = ext.runtime.getManifest();
+  const DEV = /\(dev\)\s*$/.test(manifest.name);
+
+  // Where Bonkverse's site is. Dev builds can point at a local server:
+  // in the background console, chrome.storage.local.set({ 'identity.apiBase': 'http://localhost:8000' }).
+  const SITES = DEV ? ['https://bonkverse.io', 'http://localhost:8000'] : ['https://bonkverse.io'];
+
+  const identity = globalThis.BonkverseIdentity.createIdentity({
+    fetch: (...args) => fetch(...args),
+    storage: ext.storage.local,
+    random: () => crypto.randomUUID(),
+    digest: async (text) => {
+      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+      return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    },
+  });
+
+  const ready = (async () => {
+    if (!DEV) return;
+    const got = await ext.storage.local.get('identity.apiBase');
+    const base = got && got['identity.apiBase'];
+    if (base && SITES.includes(base)) identity.setApiBase(base);
+  })();
+
+  function from(sender) {
+    if (sender.id !== ext.runtime.id) return null;
+    if (!sender.url) return null;
+    let url;
+    try {
+      url = new URL(sender.url);
+    } catch (_) {
+      return null;
+    }
+    if (sender.url.startsWith(ext.runtime.getURL(''))) return { kind: 'extension' };
+    if (url.origin === 'https://bonk.io') {
+      if (url.pathname === '/gameframe-release.html') return { kind: 'bonkGame' };
+      return sender.frameId === 0 ? { kind: 'bonk' } : null;
+    }
+    if (SITES.includes(url.origin) && url.pathname.startsWith('/extension/connect/')) return { kind: 'connect' };
+    return null;
+  }
+
+  const handlers = {
+    'identity:rememberToken': { from: ['bonk', 'bonkGame'], run: (m) => identity.onRememberToken(m.token) },
+    'identity:connect': { from: ['connect'], run: (m) => identity.connect(m.code) },
+    'identity:get': { from: ['extension', 'bonk'], run: () => identity.state() },
+    'identity:refresh': { from: ['extension'], run: () => identity.refresh() },
+    'identity:signOut': { from: ['extension'], run: () => identity.signOut() },
+  };
+
+  ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    const handler = message && handlers[message.type];
+    const who = handler && from(sender);
+    if (!handler || !who || !handler.from.includes(who.kind)) return false;
+    ready
+      .then(() => handler.run(message))
+      .then(sendResponse, (err) => sendResponse({ ok: false, error: String((err && err.message) || err) }));
+    return true; // answers later
+  });
+
+  ext.runtime.onInstalled.addListener(() => console.log('Bonkverse installed'));
+})();

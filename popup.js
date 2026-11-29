@@ -1,5 +1,72 @@
-const manifest = chrome.runtime.getManifest();
-document.getElementById("status").innerHTML = `
-  Extension is working!<br><br>
-  Version: ${manifest.version}
-`;
+/**
+ * Bonkverse — popup.js
+ *
+ * Who the extension is signed in as, with the one action that fits:
+ * Sign out, or Connect on bonkverse.io. Everything goes through the
+ * background (background.js); the popup never sees a key.
+ */
+(function () {
+  const ext = globalThis.browser?.runtime?.id ? globalThis.browser : globalThis.chrome;
+  const box = document.getElementById('account');
+  document.getElementById('version').textContent = 'v' + ext.runtime.getManifest().version;
+
+  const ERRORS = {
+    not_found: 'Bonkverse sign-in isn’t open yet.',
+    unavailable: 'Can’t reach Bonkverse right now.',
+    paused: 'bonk.io is busy. Trying again soon.',
+    busy: 'Lots of people are signing in. Trying again soon.',
+    rate_limited: 'Too many tries. Trying again soon.',
+    remember_token_rejected: 'bonk.io didn’t accept your saved login. Log in on bonk.io again.',
+    protected_account: 'This account signs in on bonkverse.io. Use Connect.',
+  };
+
+  function ask(type) {
+    return Promise.resolve(ext.runtime.sendMessage({ type })).catch(() => null);
+  }
+
+  function el(tag, props = {}, ...children) {
+    const node = document.createElement(tag);
+    Object.assign(node, props);
+    for (const child of children) node.append(child);
+    return node;
+  }
+
+  function render(state) {
+    box.replaceChildren();
+    if (!state) {
+      box.append(el('p', { className: 'muted', textContent: 'Something went wrong. Close and open this again.' }));
+      return;
+    }
+    if (state.signedIn) {
+      const name = el('strong', { textContent: state.account });
+      box.append(el('p', { className: 'status' }, 'Signed in as ', name));
+      const others = (state.group || []).filter((n) => n !== state.account);
+      if (others.length) box.append(el('p', { className: 'muted', textContent: 'Also: ' + others.join(', ') }));
+      const out = el('button', { type: 'button', className: 'btn', textContent: 'Sign out' });
+      out.addEventListener('click', async () => {
+        out.disabled = true;
+        render(await ask('identity:signOut'));
+      });
+      box.append(out);
+      return;
+    }
+    const lead = state.signedOut
+      ? 'You signed out. Connect to sign back in.'
+      : 'Log in on bonk.io with “Remember me” and this signs in by itself. Or connect here:';
+    box.append(el('p', { className: 'status', textContent: 'Not signed in' }));
+    box.append(el('p', { className: 'muted', textContent: lead }));
+    const connect = el('button', { type: 'button', className: 'btn btn--primary', textContent: 'Connect on bonkverse.io' });
+    connect.addEventListener('click', () => {
+      ext.tabs.create({ url: state.connectUrl });
+      window.close();
+    });
+    box.append(connect);
+    if (state.error && ERRORS[state.error]) box.append(el('p', { className: 'note', textContent: ERRORS[state.error] }));
+  }
+
+  (async () => {
+    render(await ask('identity:get'));
+    // Then check with the site, in case the key was signed out in Settings.
+    render(await ask('identity:refresh'));
+  })();
+})();

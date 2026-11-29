@@ -9,8 +9,15 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "permissions": ["declarativeNetRequestWithHostAccess", "storage"],
-  "host_permissions": ["https://bonk.io/*"],
+  "permissions": [
+    "declarativeNetRequestWithHostAccess",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://bonk.io/*",
+    "https://bonkverse.io/*",
+    "http://localhost:8000/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
@@ -32,22 +39,58 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://bonk.io/*"],
-      "js": ["core/version.js"],
-      "css": ["fonts/jost.css"],
+      "matches": [
+        "https://bonk.io/*"
+      ],
+      "js": [
+        "core/version.js"
+      ],
+      "css": [
+        "fonts/jost.css"
+      ],
       "run_at": "document_start",
       "all_frames": true
     },
     {
-      "matches": ["https://bonk.io/*"],
-      "exclude_matches": ["https://bonk.io/gameframe-release.html*"],
-      "js": ["core/storage-bridge.js"],
+      "matches": [
+        "https://bonk.io/*"
+      ],
+      "exclude_matches": [
+        "https://bonk.io/gameframe-release.html*"
+      ],
+      "js": [
+        "core/storage-bridge.js",
+        "core/identity-watcher.js"
+      ],
       "run_at": "document_start"
     },
     {
-      "matches": ["https://bonk.io/gameframe-release.html*"],
+      "matches": [
+        "https://bonkverse.io/extension/connect/*",
+        "http://localhost:8000/extension/connect/*"
+      ],
+      "js": [
+        "core/connect-bridge.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://bonk.io/gameframe-release.html*"
+      ],
+      "js": [
+        "core/remember-relay.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://bonk.io/gameframe-release.html*"
+      ],
       "js": [
         "core/bonkverse-core.js",
+        "core/remember-tap.js",
         "core/settings.js",
         "core/confirmed-steps.js",
         "core/game-detector.js",
@@ -63,8 +106,12 @@
       "world": "MAIN"
     },
     {
-      "matches": ["https://bonk.io/*"],
-      "exclude_matches": ["https://bonk.io/gameframe-release.html*"],
+      "matches": [
+        "https://bonk.io/*"
+      ],
+      "exclude_matches": [
+        "https://bonk.io/gameframe-release.html*"
+      ],
       "js": [
         "core/bonkverse-core.js",
         "core/settings.js",
@@ -90,8 +137,13 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["core/run-injectors.js", "fonts/*"],
-      "matches": ["https://bonk.io/*"]
+      "resources": [
+        "core/run-injectors.js",
+        "fonts/*"
+      ],
+      "matches": [
+        "https://bonk.io/*"
+      ]
     }
   ]
 }

@@ -34,7 +34,7 @@ function makePage(role, opts = {}) {
       pathname: role === "game" ? "/gameframe-release.html" : "/",
     },
     setTimeout, clearTimeout, setInterval, clearInterval,
-    URL, Map, Set, Proxy, Promise, JSON, Object, Array, Error, SyntaxError, RegExp, Date, Math,
+    URL, URLSearchParams, Map, Set, Proxy, Promise, JSON, Object, Array, Error, SyntaxError, RegExp, Date, Math,
     structuredClone,
     addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
     dispatchEvent(ev) { for (const fn of listeners[ev.type] || []) fn(ev); return true; },
