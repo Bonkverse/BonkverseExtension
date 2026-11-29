@@ -6,18 +6,19 @@
  * way they already use bonk (owner, 2026-11-28). Clicking it opens or
  * closes the Bonkverse panel; Tab and the panel's ⚙ still work too.
  *
- * Runs on the main page and draws into bonk's game frame. It copies the
- * size of bonk's own settings button and sits just left of the buttons on
- * the right, re-placing itself when the window resizes. ⚙ → "Bonkverse
- * button in the top bar" turns it off.
+ * Runs on the main page and draws into bonk's game frame. It's a copy of
+ * bonk's own settings button (same look and hover) with our icon, placed
+ * just left of bonk's row of buttons on the right, and re-placed when the
+ * window resizes. ⚙ → "Bonkverse button in the top bar" turns it off.
  */
 (function () {
   if (window.top !== window) return;
   const ID = 'bonkverseTopBarButton';
 
-  const ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" width="62%" height="62%">
-    <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.4"/>
-    <path d="M9.2 7.5h3.4a2.3 2.3 0 0 1 0 4.6H9.2zM9.2 12.1h4a2.3 2.3 0 0 1 0 4.6h-4z" fill="none" stroke="currentColor" stroke-width="2"/>
+  // White, solid, about the size of bonk's own icons.
+  const ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" style="width:46%;height:46%;pointer-events:none">
+    <circle cx="12" cy="12" r="10" fill="#fff"/>
+    <path d="M8.6 6.6h4.2a2.7 2.7 0 0 1 1.9 4.6 2.9 2.9 0 0 1-1.5 5.4H8.6zM10.6 8.4v2.6h2a1.3 1.3 0 0 0 0-2.6zM10.6 12.7v2.8h2.4a1.4 1.4 0 0 0 0-2.8z" fill="#2d3b48" fill-rule="evenodd"/>
   </svg>`;
 
   const enabled = () => (window.bonkverse?.settings ? window.bonkverse.settings.enabled('topBarButton') : true);
@@ -37,8 +38,11 @@
     if (!ref || barRect.width < 50) { if (btn) btn.style.display = 'none'; return; }
 
     if (!btn) {
-      btn = doc.createElement('div');
+      // A copy of bonk's own settings button (same classes, so the same
+      // background, separator and hover) with our icon instead of the gear.
+      btn = ref.cloneNode(false);
       btn.id = ID;
+      btn.removeAttribute('onclick');
       btn.setAttribute('role', 'button');
       btn.setAttribute('tabindex', '0');
       btn.setAttribute('aria-label', 'Bonkverse');
@@ -47,30 +51,45 @@
       const open = (e) => { e.preventDefault(); e.stopPropagation(); window.BonkverseKillTrackerUI?.toggle(); };
       btn.addEventListener('click', open);
       btn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') open(e); });
-      if (getComputedStyle(bar).position === 'static') bar.style.position = 'relative';
       bar.appendChild(btn);
     }
 
-    // Size from bonk's settings button; sit left of every button on the
-    // right-hand side of the bar.
-    const r = ref.getBoundingClientRect();
-    let left = r.left;
-    for (const el of bar.children) {
-      if (el === btn || !el.id || !el.id.startsWith('pretty_top_')) continue;
-      const er = el.getBoundingClientRect();
-      if (er.width === 0 || er.height === 0) continue;
-      if (er.left > barRect.left + barRect.width / 2 && er.left < left) left = er.left;
-    }
+    // Match bonk's button look from what the browser actually draws (its
+    // gear comes from a background image, which we leave out).
     const cs = doc.defaultView.getComputedStyle(ref);
+    for (const k of ['backgroundColor', 'borderTop', 'borderRight', 'borderBottom', 'borderLeft', 'borderRadius', 'boxShadow', 'color', 'opacity']) {
+      btn.style[k] = cs[k];
+    }
+    btn.style.backgroundImage = 'none';
+
+    // Sit just left of bonk's row of buttons on the right: start at the
+    // settings button and step left while the next button touches this one
+    // (same height, about the same width). Other things in the bar, like
+    // the replay controls in the middle, are never in that row.
+    const r = ref.getBoundingClientRect();
+    const near = (a, b, tol) => Math.abs(a - b) <= tol;
+    const row = [...bar.querySelectorAll('*')].filter((el) => {
+      if (el === btn || el === ref) return false;
+      const er = el.getBoundingClientRect();
+      const st = doc.defaultView.getComputedStyle(el);
+      return er.width > 0 && st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0.1
+        && near(er.top, r.top, 3) && near(er.height, r.height, 3) && er.width > r.width * 0.6 && er.width < r.width * 1.6;
+    }).map((el) => el.getBoundingClientRect());
+    let left = r.left;
+    for (let guard = 0; guard < 12; guard++) {
+      const next = row.find((er) => near(er.right, left, 3) && er.left < left);
+      if (!next) break;
+      left = next.left;
+    }
+    const pos = doc.defaultView.getComputedStyle(bar).position;
+    if (pos === 'static') bar.style.position = 'relative';
     Object.assign(btn.style, {
       display: 'flex', alignItems: 'center', justifyContent: 'center',
-      position: 'absolute', boxSizing: 'border-box',
-      top: (r.top - barRect.top) + 'px',
-      left: (left - barRect.left - r.width - 2) + 'px',
-      width: r.width + 'px', height: r.height + 'px',
-      cursor: 'pointer', color: '#8BD2C5',
-      background: cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' ? cs.backgroundColor : 'rgba(0,0,0,0.25)',
-      borderRadius: cs.borderRadius || '3px',
+      position: 'absolute', boxSizing: 'border-box', margin: '0',
+      top: (r.top - barRect.top - bar.clientTop) + 'px',
+      left: (left - barRect.left - bar.clientLeft - r.width) + 'px',
+      right: 'auto', width: r.width + 'px', height: r.height + 'px',
+      cursor: 'pointer',
     });
   }
 
