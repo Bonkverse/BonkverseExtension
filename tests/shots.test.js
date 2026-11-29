@@ -10,7 +10,7 @@ function game({ tea = false } = {}) {
   const step = (projectiles, extra = {}) => {
     out.push(...st.step({ step: n++, state: { rc: 1, discs, projectiles }, settings: { tea }, extra }));
   };
-  return { step, out, outcomes: () => out.map((s) => `${s.player}:${s.outcome}`) };
+  return { step, out, outcomes: () => out.filter((s) => s.type === "shot").map((s) => `${s.player}:${s.outcome}`) };
 }
 const arrow = (did, fte = 150) => ({ type: "arrow", did, fte });
 
@@ -67,4 +67,14 @@ test("a new arrow in the same slot finishes the old one", () => {
 test("accuracy leaves blocked shots out", () => {
   assert.equal(accuracy({ fired: 10, hits: 3, blocked: 4 }), 0.5);
   assert.equal(accuracy({ fired: 0 }), null);
+});
+
+test("fire and first hit are reported the moment they happen", () => {
+  const g = game();
+  g.step([arrow(0)]);
+  assert.deepEqual(g.out.map((e) => e.type), ["fire"]);
+  g.step([arrow(0, 149)], { arrowHits: [{ shooter: 0, victim: 1, arrow: 0 }] });
+  g.step([arrow(0, 148)], { arrowHits: [{ shooter: 0, victim: 1, arrow: 0 }] });
+  assert.deepEqual(g.out.map((e) => e.type), ["fire", "hit"], "one hit event per arrow");
+  assert.equal(g.out[0].firedStep, g.out[1].firedStep);
 });

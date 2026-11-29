@@ -10,9 +10,12 @@
  * Accuracy = hits ÷ (shots − blocked): an arrow stopped by another arrow
  * isn't held against the shooter.
  *
- * Run on the confirmed pass only (rollback-proof), since these numbers are
- * meant for competitive rankings later. Arrows still flying when a game
- * ends get no outcome.
+ * The confirmed pass (rollback-proof) gives the numbers that are saved and
+ * meant for competitive rankings later. A second tracker on the live pass
+ * also reports `fire` (the arrow appeared) and `hit` (it first touched an
+ * enemy) the moment they happen, so the Kill Tracker can show them right
+ * away; the confirmed `shot` settles each arrow later (owner, 2026-11-28).
+ * Arrows still flying when a game ends get no outcome.
  *
  * Arrows are followed by their stable index in state.projectiles (see
  * game-detector.js); contacts come from the side channel (arrowHits,
@@ -67,6 +70,7 @@
           const a = teamOf(state, t.did), b = teamOf(state, h.victim);
           if (a != null && a === b) continue;
         }
+        if (!t.hit) out.push({ type: 'hit', player: t.did, firedStep: t.firedStep, step: n });
         t.hit = true;
       }
       for (const cl of extra.arrowClashes || []) {
@@ -87,6 +91,7 @@
         if (t && t.did === p.did && Math.abs(t.firedStep - firedStep) <= 1) { seen.add(i); continue; }
         if (t) finish(out, t, n);
         arrows.set(i, { did: p.did, firedStep, round: state.rc ?? null, hit: false, clashed: false });
+        out.push({ type: 'fire', player: p.did, firedStep, round: state.rc ?? null, step: n });
         seen.add(i);
       }
       for (const [i, t] of arrows) {
@@ -102,5 +107,10 @@
     return { step, reset };
   }
 
-  return { createShotTracker, accuracy };
+  /** The key that matches one arrow across the live and confirmed passes. */
+  function shotKey(player, firedStep) {
+    return player + ':' + firedStep;
+  }
+
+  return { createShotTracker, accuracy, shotKey, ARROW_LIFE };
 });
