@@ -8,6 +8,10 @@
  * Toggle: the ` key (backquote, not while typing), or "Debug" in the Kill
  * Tracker's header. Remembered on this browser. Off by default.
  *
+ * It also draws a dashed ring around your player: the block range (a stopped
+ * enemy arrow inside it counts as a block). bonk shows the whole 730×500
+ * map with no camera, so meters → screen is x · ppm · (canvas width / 730).
+ *
  * The numbers are built in the game frame (core/debug-frame.js) only while
  * the overlay is on, and arrive here as 'debugFrame' events (~10 a second).
  * Units: meters and m/s, bonk's physics units (map pixels ÷ ppm).
@@ -188,8 +192,84 @@
     }
     html += '</div>';
 
-    html += `<div class="dbg-foot">Meters · y down · bow 0° right, 90° up · press \` to hide</div>`;
+    html += `<div class="dbg-foot">Meters · y down · bow 0° right, 90° up · dashed ring: block range${f.blockRange ? ` (${f.blockRange} m)` : ''} · \` hides</div>`;
     body.innerHTML = html;
+  }
+
+  // ── Block-range ring ──────────────────────────────────────────────────
+  const GAME_W = 730;
+  let ring = null;
+  let lastRingFrame = null;
+
+  function ensureRing() {
+    if (ring || !document.body) return ring;
+    ring = document.createElement('canvas');
+    ring.id = 'bonkDebugRing';
+    Object.assign(ring.style, {
+      position: 'fixed', left: '0', top: '0', width: '100vw', height: '100vh',
+      zIndex: '2147483644', pointerEvents: 'none',
+    });
+    document.body.appendChild(ring);
+    return ring;
+  }
+
+  // bonk's game canvas: the largest visible canvas in the game frame.
+  function gameCanvasRect() {
+    const iframe = document.getElementById('maingameframe');
+    if (!iframe) return null;
+    let doc;
+    try { doc = iframe.contentDocument; } catch (_) { return null; }
+    if (!doc) return null;
+    let best = null;
+    for (const c of doc.querySelectorAll('canvas')) {
+      const r = c.getBoundingClientRect();
+      if (r.width < 100 || r.height < 60) continue;
+      const style = doc.defaultView.getComputedStyle(c);
+      if (style.visibility === 'hidden' || style.display === 'none') continue;
+      if (!best || r.width * r.height > best.width * best.height) best = r;
+    }
+    if (!best) return null;
+    const frame = iframe.getBoundingClientRect();
+    const zoom = iframe.clientWidth ? frame.width / iframe.clientWidth : 1; // the frame itself may be scaled
+    return {
+      left: frame.left + iframe.clientLeft * zoom + best.left * zoom,
+      top: frame.top + iframe.clientTop * zoom + best.top * zoom,
+      width: best.width * zoom,
+    };
+  }
+
+  function drawRing(f) {
+    if (!ensureRing()) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(window.innerWidth * dpr), h = Math.round(window.innerHeight * dpr);
+    if (ring.width !== w || ring.height !== h) { ring.width = w; ring.height = h; }
+    const ctx = ring.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!on || !f || !f.ppm || f.localId == null || !f.blockRange) return;
+    const me = f.players.find((p) => p.id === f.localId);
+    if (!me) return;
+    const rect = gameCanvasRect();
+    if (!rect) return;
+    const pxPerMeter = f.ppm * (rect.width / GAME_W);
+    const cx = rect.left + me.x * pxPerMeter;
+    const cy = rect.top + me.y * pxPerMeter;
+    const r = f.blockRange * pxPerMeter;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(139, 210, 197, 0.06)';
+    ctx.fill();
+    ctx.setLineDash([6, 5]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(139, 210, 197, 0.85)';
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = '600 11px Jost, system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(139, 210, 197, 0.95)';
+    ctx.textAlign = 'center';
+    ctx.fillText(`block range ${f.blockRange} m`, cx, cy - r - 5);
   }
 
   // The game frame registers its tracker on this (top) page as
@@ -214,6 +294,7 @@
     writeOn(on);
     ensurePanel();
     if (panel) panel.hidden = !on;
+    if (!on) drawRing(null);
     syncTracker();
   }
 
@@ -241,9 +322,17 @@
       iframe.addEventListener('load', attach);
       attach();
     })();
-    window.bonkverse?.on('debugFrame', (f) => { lastFrameAt = Date.now(); render(f); });
+    let lastPanelAt = 0;
+    window.bonkverse?.on('debugFrame', (f) => {
+      lastFrameAt = Date.now();
+      lastRingFrame = f;
+      drawRing(f);
+      if (lastFrameAt - lastPanelAt >= 100) { lastPanelAt = lastFrameAt; render(f); }
+    });
+    window.addEventListener('resize', () => drawRing(lastRingFrame));
     setInterval(() => {
       syncTracker();
+      if (!on || Date.now() - lastFrameAt > 2000) drawRing(null);
       if (on && panel && Date.now() - lastFrameAt > 2000) {
         panel.querySelector('.dbg-body').innerHTML = '<div class="dbg-label">Debug</div><div class="dbg-empty" style="margin-top:6px">Waiting for a game…</div>';
       }
