@@ -70,6 +70,7 @@
         "core/settings.js",
         "core/mod-loader.js",
         "mods/kill-tracker/history.js",
+        "mods/kill-tracker/avatar.js",
         "mods/feat-callout/ui.js",
         "mods/match-summary/ui.js",
         "mods/top-bar/ui.js",

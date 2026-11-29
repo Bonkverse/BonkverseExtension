@@ -186,6 +186,16 @@
     // Lobby milestones (streaks, totals, feat counts): one room, many games.
     const milestones = bonkverse.milestones ? bonkverse.milestones.createMilestones() : null;
     // Hit / blocked / miss per arrow, confirmed pass only (for rankings later).
+    // A player's skin as plain data: { bc, layers: [{ id, scale, angle, x, y,
+    // flipX, flipY, color }] } (what each player sends when they join).
+    function plainSkin(avatar) {
+      if (!avatar || !Array.isArray(avatar.layers)) return null;
+      return {
+        bc: avatar.bc,
+        layers: avatar.layers.map((l) => ({ id: l.id, scale: l.scale, angle: l.angle, x: l.x, y: l.y, flipX: !!l.flipX, flipY: !!l.flipY, color: l.color })),
+      };
+    }
+
     // Feats and milestones only run when the player turned Feats on (off by
     // default, owner 2026-11-28). Shots and kills are always tracked.
     const featsOn = () => !bonkverse.settings || bonkverse.settings.enabled('feats');
@@ -668,7 +678,7 @@
         const players = [];
         a.playerList.forEach((p, id) => {
           if (!p) return;
-          players.push({ id, name: p.userName, level: p.level ?? null, guest: !!p.guest, team: p.team ?? null });
+          players.push({ id, name: p.userName, level: p.level ?? null, guest: !!p.guest, team: p.team ?? null, skin: plainSkin(p.avatar) });
         });
         let localId = null;
         try { localId = engine?.getLSID?.() ?? null; } catch (_) {}
@@ -682,6 +692,18 @@
           localId,
           players,
         };
+      },
+
+      /**
+       * bonk's skin shape pictures (white SVG data URIs, index = layer id),
+       * from its GameResources script in this frame. null until it loads.
+       */
+      skinShapes() {
+        try {
+          // eslint-disable-next-line no-undef
+          const GR = typeof GameResources !== 'undefined' ? GameResources : window.GameResources;
+          return Array.isArray(GR?.svgStrings) ? GR.svgStrings : null;
+        } catch (_) { return null; }
       },
 
       /** Lobby totals per player (milestones), for the match summary. */
