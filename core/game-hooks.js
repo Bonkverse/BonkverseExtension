@@ -443,7 +443,7 @@
         }
       },
 
-      // ── Arrow clashes (shown in dev builds, to check detection) ────────
+      // ── Arrow clashes (logged, not shown: the owner dropped the toasts) ─
       clashes: 0,
       _noteClash(ev) {
         this.clashes++;
@@ -452,7 +452,6 @@
         const a = this.getName(ev.a), b = this.getName(ev.b);
         bvLog('DEBUG', `arrow clash (step ${ev.step}): ${a}'s arrow #${ev.ia} → ${near(ev.aNearest, ev.found.a)}; ${b}'s arrow #${ev.ib} → ${near(ev.bNearest, ev.found.b)}`);
         bonkverse.emit('arrowClash', { step: ev.step, a, b, aNearest: ev.aNearest, bNearest: ev.bNearest });
-        if (isDev()) this.pendingFeedEvents.push({ kind: 'clash', icon: '🏹', msg: `${a}'s arrow hit ${b}'s arrow`, raw: null });
       },
 
       // ── Feats (core/feats.js) ──────────────────────────────────────────
