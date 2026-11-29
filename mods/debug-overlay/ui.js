@@ -45,7 +45,7 @@
   top: 70px;
   left: 12px;
   z-index: 2147483645;
-  width: 380px;
+  width: 420px;
   max-height: calc(100vh - 90px);
   overflow: hidden;
   padding: 8px 10px;
@@ -64,7 +64,8 @@
 #bonkDebugOverlay table { width: 100%; border-collapse: collapse; }
 #bonkDebugOverlay th { color: var(--bv-muted); font-weight: 400; text-align: right; padding: 0 3px; }
 #bonkDebugOverlay td { text-align: right; padding: 0 3px; white-space: nowrap; }
-#bonkDebugOverlay th:first-child, #bonkDebugOverlay td:first-child { text-align: left; max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+#bonkDebugOverlay th:first-child, #bonkDebugOverlay td:first-child { text-align: left; max-width: 100px; overflow: hidden; text-overflow: ellipsis; }
+#bonkDebugOverlay .dbg-idx { color: var(--bv-muted); text-align: left; }
 #bonkDebugOverlay .dbg-muted { color: var(--bv-muted); }
 #bonkDebugOverlay .dbg-draw { color: var(--bv-gold); }
 `;
@@ -109,11 +110,11 @@
       html += '<div class="dbg-muted">No players alive</div>';
     }
 
-    html += '<div class="dbg-head">Arrows <span class="dbg-muted">(speed now / top, heading, flight, straight / path)</span></div>';
+    html += '<div class="dbg-head">Arrows <span class="dbg-muted">(speed now/top m/s, flight s, distance straight/path m)</span></div>';
     if (f.arrows.length) {
-      html += '<table><tr><th>Owner</th><th>speed</th><th>dir</th><th>time</th><th>dist</th><th>left</th></tr>';
+      html += '<table><tr><th>Owner</th><th class="dbg-idx">#</th><th>speed</th><th>dir</th><th>flight</th><th>dist</th><th>left</th></tr>';
       for (const a of f.arrows) {
-        html += `<tr><td>${esc(a.owner)} #${a.index}</td><td>${fmt(a.speed)} / ${fmt(a.topSpeed)}</td><td>${a.heading}°</td><td>${fmt(a.flightTime)} s</td><td>${fmt(a.straight)} / ${fmt(a.path)} m</td><td>${fmt(a.left)} s</td></tr>`;
+        html += `<tr><td>${esc(a.owner)}</td><td class="dbg-idx">${a.index}</td><td>${fmt(a.speed)}/${fmt(a.topSpeed)}</td><td>${a.heading}°</td><td>${fmt(a.flightTime)}</td><td>${fmt(a.straight)}/${fmt(a.path)}</td><td>${fmt(a.left)}</td></tr>`;
       }
       html += '</table>';
     } else {
