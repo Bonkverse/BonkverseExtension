@@ -192,8 +192,11 @@
     body.innerHTML = html;
   }
 
+  // The game frame registers its tracker on this (top) page as
+  // window.bonkKillTracker; older builds kept it on the game frame.
   function getTracker() {
     try {
+      if (window.bonkKillTracker) return window.bonkKillTracker;
       const iframe = document.getElementById('maingameframe');
       return iframe?.contentWindow?.bonkKillTracker || null;
     } catch (_) { return null; }
