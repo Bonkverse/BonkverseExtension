@@ -18,6 +18,12 @@
  *   - Deaths per player (from the step), kills per player (multi-kill),
  *     assists per round (playmaker), who is alive per team (clutch).
  *
+ * Bounce pads (owner, 2026-11-28): a platform bouncier than
+ * rules.padBounciness (restitution above 1; normal platforms are about 0.8).
+ * An arrow off a pad makes a pad shot (not also a wall bounce); a player
+ * who bounced off a pad and kills within padBoostWindow gets a pad boost.
+ * Both are trick parts and combine with each other and the rest.
+ *
  * First pass covers Arrows / Death Arrows trick kills and the all-mode
  * moments. Classic, Grapple and Football feats come later (5.14).
  */
@@ -36,15 +42,19 @@
     longRange: 25,           // m: straight-line distance from where the arrow was fired
     spin: 360,               // degrees of net bow rotation between shots for a 360 kill
     playmakerAssists: 3,     // assists in one round
+    padBounciness: 1.0,      // a platform bouncier than this (restitution) is a bounce pad
+    padBoostWindow: 60,      // steps (2 s): a kill this soon after you bounced off a pad
   };
 
   const NAMES = {
     multi_kill: ['', '', 'Double kill', 'Triple kill', 'Quad kill'],
     kill_360: '360 kill',
     wall_bounce: 'Wall-bounce kill',
+    pad_shot: 'Pad shot',
+    pad_boost: 'Pad boost kill',
     long_range: 'Long-range kill',
     from_grave: 'From the grave',
-    trick_combo: ['', '', 'Double trick', 'Triple trick', 'Quad trick'],
+    trick_combo: ['', '', 'Double trick', 'Triple trick', 'Quad trick', 'Penta trick', 'Hexa trick'],
     playmaker: 'Playmaker',
     clutch: 'Clutch',
     flawless: 'Flawless',
@@ -53,7 +63,7 @@
   };
 
   // Short names for trick parts inside a combo ("360 kill + wall bounce").
-  const PART_NAMES = { kill_360: '360 kill', wall_bounce: 'wall bounce', long_range: 'long range', from_grave: 'from the grave' };
+  const PART_NAMES = { kill_360: '360 kill', wall_bounce: 'wall bounce', pad_shot: 'pad shot', pad_boost: 'pad boost', long_range: 'long range', from_grave: 'from the grave' };
   function partName(key) {
     return PART_NAMES[key] || key;
   }
@@ -86,7 +96,8 @@
     const rules = { ...DEFAULT_FEAT_RULES, ...(opts.rules || {}) };
 
     let aim = new Map();        // player → { last: da, rot: net degrees since last shot }
-    let arrows = new Map();     // index → { did, firedStep, x0, y0, speed, rot, bounces }
+    let arrows = new Map();     // index → { did, firedStep, x0, y0, speed, rot, bounces, pads }
+    let lastPad = new Map();    // player → step they last bounced off a pad
     let deaths = new Map();     // player → [steps] (this game)
     let recentKills = new Map();// player → [steps]
     let roundAssists = new Map();
@@ -99,6 +110,7 @@
     function reset() {
       aim = new Map();
       arrows = new Map();
+      lastPad = new Map();
       deaths = new Map();
       recentKills = new Map();
       newRound(null);
@@ -161,7 +173,7 @@
         if (t && t.did === p.did && Math.abs(t.firedStep - firedStep) <= 1) continue;
         const a = aim.get(p.did);
         const speed = Math.hypot(p.xv || 0, p.yv || 0);
-        arrows.set(i, { did: p.did, firedStep, x0: p.x, y0: p.y, speed, rot: a ? a.rot : 0, bounces: 0 });
+        arrows.set(i, { did: p.did, firedStep, x0: p.x, y0: p.y, speed, rot: a ? a.rot : 0, bounces: 0, pads: 0 });
         if (a) a.rot = 0;
         if (arrowMode && (!record.fastestArrow || speed > record.fastestArrow.value)) {
           record.fastestArrow = { player: p.did, value: Math.round(speed * 10) / 10 };
@@ -171,12 +183,18 @@
       // arrow that kills is usually gone from the state on that step.)
 
       // Platform bounces (arrayID = index in the state this step started from).
+      const isPad = (re) => re != null && re > rules.padBounciness;
       const bounced = new Set();
       for (const w of extra.arrowWalls || []) {
         if (w.arrow == null || bounced.has(w.arrow)) continue;
         bounced.add(w.arrow);
         const t = arrows.get(w.arrow);
-        if (t) t.bounces++;
+        if (!t) continue;
+        if (isPad(w.re)) t.pads++;
+        else t.bounces++;
+      }
+      for (const w of extra.discWalls || []) {
+        if (w.disc != null && isPad(w.re)) lastPad.set(w.disc, n);
       }
 
       // Top speed this round.
@@ -210,20 +228,24 @@
           }
         }
 
-        // Trick kills: the killing arrow.
-        if (ev.via !== 'arrow' || ev.arrow == null) continue;
-        const t = arrows.get(ev.arrow);
-        if (!t || t.did !== killer) continue;
+        // Trick kills: a pad boost (any kill), and the killing arrow's tricks.
         const parts = [];
-        if (Math.abs(t.rot) >= rules.spin) parts.push('kill_360');
-        if (t.bounces > 0) parts.push('wall_bounce');
-        const at = prev?.projectiles?.[ev.arrow] || state.projectiles?.[ev.arrow];
-        const dist = at ? Math.hypot(at.x - t.x0, at.y - t.y0) : 0;
-        if (dist >= rules.longRange) parts.push('long_range');
-        const died = (deaths.get(killer) || []).some((s) => s >= t.firedStep && s <= n) && !(state.discs && state.discs[killer]);
-        if (died) parts.push('from_grave');
+        const padAt = lastPad.get(killer);
+        if (padAt != null && n - padAt <= rules.padBoostWindow) parts.push('pad_boost');
+        const t = ev.via === 'arrow' && ev.arrow != null ? arrows.get(ev.arrow) : null;
+        let dist = 0;
+        if (t && t.did === killer) {
+          if (Math.abs(t.rot) >= rules.spin) parts.push('kill_360');
+          if (t.bounces > 0) parts.push('wall_bounce');
+          if (t.pads > 0) parts.push('pad_shot');
+          const at = prev?.projectiles?.[ev.arrow] || state.projectiles?.[ev.arrow];
+          dist = at ? Math.hypot(at.x - t.x0, at.y - t.y0) : 0;
+          if (dist >= rules.longRange) parts.push('long_range');
+          const died = (deaths.get(killer) || []).some((s) => s >= t.firedStep && s <= n) && !(state.discs && state.discs[killer]);
+          if (died) parts.push('from_grave');
+        }
         if (!parts.length) continue;
-        const details = { spin: Math.round(t.rot), bounces: t.bounces, distance: Math.round(dist * 10) / 10 };
+        const details = { spin: t ? Math.round(t.rot) : null, bounces: t ? t.bounces : 0, pads: t ? t.pads : 0, distance: Math.round(dist * 10) / 10 };
         for (const p of parts) feat(out, p, killer, n, { other: ev.victim, ...details });
         if (parts.length >= 2) feat(out, 'trick_combo', killer, n, { level: parts.length, parts, other: ev.victim, ...details });
       }

@@ -945,7 +945,16 @@ if (window.__bonkversePostHook) {
     // We only keep contacts bonk left enabled: bonk disables teammate bumps in
     // team games, bumps when player collisions are off, and arrows hitting
     // their own shooter or a teammate. Arrow-on-arrow contacts are always on.
-    let sideChannel = { bumps: [], arrowHits: [], arrowClashes: [], arrowWalls: [] };
+    let sideChannel = { bumps: [], arrowHits: [], arrowClashes: [], arrowWalls: [], discWalls: [] };
+
+    // How bouncy the platform in a contact is (its fixture's restitution;
+    // bounce pads are above 1). The platform is whichever side isn't ours.
+    function _restitution(fixture) {
+      try {
+        if (typeof fixture.GetRestitution === 'function') return fixture.GetRestitution();
+        return fixture.m_restitution ?? null;
+      } catch (_) { return null; }
+    }
 
     // Dev builds ("Bonkverse (dev)"): log every contact that involves an
     // arrow, at most a few a second, to check what bonk reports.
@@ -987,9 +996,18 @@ if (window.__bonkversePostHook) {
             // arrayID is the arrow's index in the state this step started from.
             sideChannel.arrowClashes.push({ a: a.discID, b: b.discID, ia: a.arrayID, ib: b.arrayID });
           } else if (a.type === 'arrow' || b.type === 'arrow') {
-            // An arrow touching anything else: a platform (feats: wall bounce).
-            const arrow = a.type === 'arrow' ? a : b;
-            sideChannel.arrowWalls.push({ arrow: arrow.arrayID, shooter: arrow.discID });
+            // An arrow touching anything else: a platform (feats: wall bounce,
+            // pad shot when the platform is a bounce pad).
+            const arrowIsA = a.type === 'arrow';
+            const arrow = arrowIsA ? a : b;
+            const platform = arrowIsA ? contact.GetFixtureB() : contact.GetFixtureA();
+            sideChannel.arrowWalls.push({ arrow: arrow.arrayID, shooter: arrow.discID, re: _restitution(platform) });
+          } else if (a.type === 'disc' || b.type === 'disc') {
+            // A player touching a platform (feats: pad boost kill).
+            const discIsA = a.type === 'disc';
+            const disc = discIsA ? a : b;
+            const platform = discIsA ? contact.GetFixtureB() : contact.GetFixtureA();
+            sideChannel.discWalls.push({ disc: disc.arrayID, re: _restitution(platform) });
           }
           if ((a.type === 'arrow' || b.type === 'arrow') && isDev()) _debugArrowContact(a, b);
         } catch (_) {}
@@ -1015,7 +1033,7 @@ if (window.__bonkversePostHook) {
       }
 
       PhysicsClass.prototype.step = function (oldState, inputs, adminInputs, _len, gameSettings) {
-        sideChannel = { bumps: [], arrowHits: [], arrowClashes: [], arrowWalls: [] };
+        sideChannel = { bumps: [], arrowHits: [], arrowClashes: [], arrowWalls: [], discWalls: [] };
         _patchContactListener();
         const newState = _stepOLD.apply(this, arguments);
         // contactListener is created lazily inside the first step call.
