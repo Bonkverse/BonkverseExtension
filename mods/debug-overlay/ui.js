@@ -389,6 +389,9 @@
     if (panel) panel.hidden = mode !== 2;
     if (!on) drawRing(null);
     syncTracker();
+    // Keep the ⚙ switch in step with the ` key.
+    const S = window.bonkverse?.settings;
+    if (S && S.get('debugOverlay') !== on) S.set('debugOverlay', on);
   }
 
   // off → in game → in game + panel → off
@@ -417,6 +420,13 @@
       attach();
     })();
     let lastPanelAt = 0;
+    // The ⚙ "Debug overlay" switch: on → in game (keeps the panel if it was
+    // showing), off → off.
+    const S = window.bonkverse?.settings;
+    if (S) {
+      if (S.get('debugOverlay') !== on) setMode(S.get('debugOverlay') ? Math.max(1, mode) : 0);
+      S.onChange((key, value) => { if (key === 'debugOverlay' && value !== on) setMode(value ? Math.max(1, mode) : 0); });
+    }
     window.bonkverse?.on('debugFrame', (f) => {
       lastFrameAt = Date.now();
       lastRingFrame = f;

@@ -142,13 +142,17 @@
     setTimeout(() => { row.classList.add('kt-feed-out'); setTimeout(() => row.remove(), 400); }, 3500);
   }
 
+  // Player settings (core/settings.js). Missing store → everything on.
+  const setting = (key) => (window.bonkverse?.settings ? window.bonkverse.settings.enabled(key) : true);
+
   function showFeedEntry(entry) {
     const raw = entry.raw;
     if (entry.kind === 'clash') return; // arrow-on-arrow hits aren't shown
     if (entry.kind === 'feat') {
+      if (!setting('feats')) return;
       // Your rare feats and milestones get the big callout over the game;
       // everything else is a toast.
-      const callout = window.BonkverseFeatCallout;
+      const callout = setting('featCallouts') ? window.BonkverseFeatCallout : null;
       if (raw?.items && raw.isMe && callout) {
         const rare = raw.items.filter((i) => i.tier === 'rare');
         if (rare.length) callout.show({ ...raw, items: rare });
@@ -159,6 +163,7 @@
       addFeedRow(raw?.milestone ? 'milestone' : 'feat', raw?.milestone ? '🏆' : '⭐', entry.msg);
       return;
     }
+    if (!setting('killFeed')) return;
     if (entry.kind === 'block' && raw) {
       const forWhom = raw.target !== raw.blocker ? ` for ${raw.targetName}` : '';
       addFeedRow('block', '🛡️', `${raw.blockerName} blocked ${raw.shooterName}${forWhom}`);
@@ -180,6 +185,46 @@
       const names = raw.assisterNames.map((n) => (deflect.has(n) ? `${n} (deflect)` : n));
       addFeedRow('assist', '🤝', `${names.join(', ')} assisted`);
     }
+  }
+
+  // ── Settings view (⚙) ─────────────────────────────────────────────────────
+  // One plain list of switches, grouped. Every feature gets a line here
+  // (owner, 2026-11-28); new players start with only kill messages on.
+  let closeSettings = () => {};
+  function renderSettings() {
+    const container = document.getElementById('ktSettingsContent');
+    const S = window.bonkverse?.settings;
+    if (!container) return;
+    if (!S) { container.innerHTML = '<div class="kt-empty">Settings aren’t available.</div>'; return; }
+    let html = `<nav class="kt-breadcrumb"><button type="button" class="kt-back" id="ktSettingsBack">‹ Back</button><span class="kt-sep">/</span><span>Settings</span></nav>`;
+    let group = null;
+    for (const d of S.DEFINITIONS) {
+      if (d.group !== group) {
+        if (group) html += '</div>';
+        group = d.group;
+        html += `<div class="kt-section-label">${esc(group)}</div><div class="kt-switches">`;
+      }
+      const blocked = d.needs && !S.enabled(d.needs);
+      const on = !!S.get(d.key);
+      html += `
+        <label class="kt-switch${blocked ? ' kt-switch--off' : ''}">
+          <span class="kt-switch-text"><span class="kt-switch-label">${esc(d.label)}</span><span class="kt-switch-help">${esc(d.help)}${blocked ? ' Turn on Feats first.' : ''}</span></span>
+          <input type="checkbox" role="switch" data-setting="${esc(d.key)}" ${on ? 'checked' : ''} ${blocked ? 'disabled' : ''}>
+          <span class="kt-toggle" aria-hidden="true"></span>
+        </label>`;
+    }
+    if (group) html += '</div>';
+    html += `<div class="kt-settings-actions">
+      <button type="button" class="kt-btn" id="ktResetGame" title="Start this game's counts over">Reset this game’s counts</button>
+      <button type="button" class="kt-btn" id="ktResetSettings">Back to default settings</button>
+    </div>`;
+    container.innerHTML = html;
+    container.querySelectorAll('[data-setting]').forEach((input) => {
+      input.addEventListener('change', () => { S.set(input.dataset.setting, input.checked); renderSettings(); });
+    });
+    document.getElementById('ktSettingsBack').addEventListener('click', () => closeSettings());
+    document.getElementById('ktResetGame').addEventListener('click', () => { getTracker()?.reset(); });
+    document.getElementById('ktResetSettings').addEventListener('click', () => { S.resetAll(); renderSettings(); });
   }
 
   // ── Live tab ──────────────────────────────────────────────────────────────
@@ -671,6 +716,21 @@
   outline-offset: 2px;
 }
 .kt-btn--danger { color: var(--bv-danger); border-color: var(--bv-danger); }
+.kt-btn--icon { min-width: 30px; padding: 3px 0; font-size: 15px; line-height: 1; }
+.kt-btn.active { background: var(--bv-selected); border-color: var(--bv-link); }
+.kt-switches { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.kt-switch { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 10px; background: var(--bv-thumb); border: 1px solid var(--bv-outline); cursor: pointer; }
+.kt-switch--off { opacity: .55; cursor: default; }
+.kt-switch-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.kt-switch-label { font-size: 14px; font-weight: 600; }
+.kt-switch-help { font-size: 12px; color: var(--bv-muted); margin-top: 1px; }
+.kt-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.kt-toggle { flex: none; position: relative; width: 40px; height: 22px; border-radius: 999px; background: var(--bv-outline); transition: background .15s; }
+.kt-toggle::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--bv-text); transition: transform .15s; }
+.kt-switch input:checked + .kt-toggle { background: var(--bv-link); }
+.kt-switch input:checked + .kt-toggle::after { transform: translateX(18px); background: var(--bv-page); }
+.kt-switch input:focus-visible + .kt-toggle { outline: 2px solid var(--bv-link); outline-offset: 2px; }
+.kt-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .kt-btn--wide { display: block; width: 100%; margin: 0 0 10px; padding: 8px; font-size: 14px; }
 
 /* Tabs */
@@ -924,11 +984,11 @@
     panel.setAttribute('aria-label', 'Bonkverse Kill Tracker');
     panel.innerHTML = `
       <div id="ktHeader">
-        <span class="kt-title">Kill Tracker<span class="kt-hint">Tab to toggle</span></span>
+        <span class="kt-title">Bonkverse<span class="kt-hint" id="ktHint">Tab to open or close</span></span>
         <div class="kt-header-btns">
-          <button type="button" class="kt-btn" id="ktDebug" title="Debug overlay (\` key)">Debug</button>
-          <button type="button" class="kt-btn" id="ktReset" title="Reset this game's counts">Reset</button>
-          <button type="button" class="kt-btn" id="ktMin" aria-label="Minimize">–</button>
+          <button type="button" class="kt-btn kt-btn--icon" id="ktSettingsBtn" aria-label="Settings" title="Settings">⚙</button>
+          <button type="button" class="kt-btn kt-btn--icon" id="ktMin" aria-label="Minimize" title="Minimize">–</button>
+          <button type="button" class="kt-btn kt-btn--icon" id="ktClose" aria-label="Close" title="Close">✕</button>
         </div>
       </div>
       <div class="kt-tabs" role="tablist">
@@ -940,6 +1000,7 @@
         <div id="ktLiveContent"></div>
         <div id="ktHistoryContent" hidden></div>
         <div id="ktStatsContent" hidden></div>
+        <div id="ktSettingsContent" hidden></div>
       </div>
     `;
 
@@ -949,36 +1010,63 @@
     document.body.appendChild(panel);
     document.body.appendChild(feed);
 
-    // Tabs
+    // Tabs (and the ⚙ settings view, which takes the tabs' place)
     let activeTab = 'live';
+    function showView(view) {
+      activeTab = view;
+      const settingsOpen = view === 'settings';
+      panel.querySelector('.kt-tabs').style.display = settingsOpen ? 'none' : '';
+      panel.querySelectorAll('.kt-tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === view));
+      document.getElementById('ktSettingsBtn').classList.toggle('active', settingsOpen);
+      document.getElementById('ktSettingsBtn').setAttribute('aria-pressed', String(settingsOpen));
+      for (const [id, v] of [['ktLiveContent', 'live'], ['ktHistoryContent', 'history'], ['ktStatsContent', 'stats'], ['ktSettingsContent', 'settings']]) {
+        document.getElementById(id).hidden = view !== v;
+      }
+      renderActive();
+    }
+    function renderActive() {
+      if (activeTab === 'live') renderLiveTab();
+      else if (activeTab === 'stats') renderStatsTab();
+      else if (activeTab === 'settings') renderSettings();
+      else renderHistoryTab();
+    }
     panel.querySelectorAll('.kt-tab').forEach((tab) => {
       tab.addEventListener('click', () => {
-        activeTab = tab.dataset.tab;
-        panel.querySelectorAll('.kt-tab').forEach((t) => t.classList.toggle('active', t === tab));
-        document.getElementById('ktLiveContent').hidden = activeTab !== 'live';
-        document.getElementById('ktHistoryContent').hidden = activeTab !== 'history';
-        document.getElementById('ktStatsContent').hidden = activeTab !== 'stats';
-        if (activeTab === 'live') renderLiveTab();
-        else if (activeTab === 'stats') renderStatsTab();
-        else { historyView = null; renderHistoryTab(); }
+        if (tab.dataset.tab === 'history') historyView = null;
+        showView(tab.dataset.tab);
       });
     });
+    let lastTab = 'live';
+    closeSettings = () => showView(lastTab);
+    document.getElementById('ktSettingsBtn').addEventListener('click', () => {
+      if (activeTab === 'settings') showView(lastTab);
+      else { lastTab = activeTab; showView('settings'); }
+    });
 
-    // Controls
-    document.getElementById('ktDebug').addEventListener('click', () => {
-      window.BonkverseDebugOverlay?.toggle();
+    // Open / close from anywhere (Tab key, the top-bar button).
+    function setOpen(open) {
+      panel.style.display = open ? 'block' : 'none';
+      if (open) renderActive();
+    }
+    const isOpen = () => panel.style.display === 'block';
+    document.getElementById('ktClose').addEventListener('click', () => setOpen(false));
+    window.BonkverseKillTrackerUI.toggle = () => setOpen(!isOpen());
+    window.BonkverseKillTrackerUI.open = (view) => { setOpen(true); if (view) showView(view); };
+    window.BonkverseKillTrackerUI.isOpen = isOpen;
+
+    // Settings changes: hint text, re-render the open view.
+    window.bonkverse?.settings?.onChange((key) => {
+      if (key === 'tabKey') document.getElementById('ktHint').hidden = !setting('tabKey');
+      if (isOpen()) renderActive();
     });
-    document.getElementById('ktReset').addEventListener('click', () => {
-      getTracker()?.reset();
-      renderLiveTab();
-    });
+    document.getElementById('ktHint').hidden = !setting('tabKey');
     document.getElementById('ktMin').addEventListener('click', () => {
       const body = document.getElementById('ktBody');
       const tabs = panel.querySelector('.kt-tabs');
       const btn = document.getElementById('ktMin');
       const show = body.style.display === 'none';
       body.style.display = show ? '' : 'none';
-      tabs.style.display = show ? '' : 'none';
+      tabs.style.display = show && activeTab !== 'settings' ? '' : 'none';
       btn.textContent = show ? '–' : '+';
       btn.setAttribute('aria-label', show ? 'Minimize' : 'Expand');
     });
@@ -1004,12 +1092,11 @@
     // so the browser's own Tab shortcuts still work).
     function handleK(e) {
       if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (!setting('tabKey')) return;
       const active = e.target.ownerDocument.activeElement;
       if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return;
       e.preventDefault(); e.stopPropagation();
-      const visible = panel.style.display === 'block';
-      panel.style.display = visible ? 'none' : 'block';
-      if (!visible) { if (activeTab === 'live') renderLiveTab(); else if (activeTab === 'stats') renderStatsTab(); else renderHistoryTab(); }
+      setOpen(!isOpen());
     }
     document.addEventListener('keydown', handleK, true);
     (function attachIframeListener() {
@@ -1031,6 +1118,7 @@
       // The match summary pops up when a match ends (after bonk's winner
       // moment), and closes when the next game starts.
       bv.on('matchEnd', () => setTimeout(() => {
+        if (!setting('matchSummary')) return; // off by default; History always has it
         const kt = getTracker();
         const g = kt?._currentGame;
         if (!g || !window.BonkverseMatchSummary || !History) return;
@@ -1053,4 +1141,5 @@
   }
 
   window.BonkverseKillTrackerUI = { attach: attachKillTrackerUI };
+  Object.assign(window.BonkverseKillTrackerUI, { toggle() {}, open() {}, isOpen: () => false }); // replaced on attach
 })();

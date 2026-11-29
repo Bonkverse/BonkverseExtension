@@ -236,6 +236,7 @@ test("debug frames are sent only while the overlay is on", () => {
 test("feats: one toast for a trick combo, confirmed once, saved in the round", () => {
   const g = playedGame();
   const kt = g.win.top.bonkKillTracker;
+  g.win.bonkverse.settings.set("feats", true); // off by default
   const settings = { map: {}, gt: 2, wl: 3, q: false, tl: false, tea: false, ga: "b", mo: "ard", bal: [] };
   const disc = (x, da = 0) => ({ x, y: 0, xv: 0, yv: 0, da, team: 1 });
   const steps = [];
@@ -264,6 +265,7 @@ test("feats: one toast for a trick combo, confirmed once, saved in the round", (
 test("milestones: a 5-kill streak shows as yours, is saved apart from feats", () => {
   const g = playedGame();
   const kt = g.win.top.bonkKillTracker;
+  g.win.bonkverse.settings.set("feats", true); // off by default
   assert.equal(kt._currentGame.meName, "Ana");
   const settings = { map: {}, gt: 2, wl: 9, q: false, tl: false, tea: false, ga: "b", mo: "ard", bal: [] };
   const disc = (x) => ({ x, y: 0, xv: 0, yv: 0, da: 0, team: 1 });
@@ -331,4 +333,23 @@ test("live shots: in the air until they land; a rollback-undone arrow is dropped
   kt.onConfirmedStep(c(900, []));
   kt.onConfirmedStep(c(1060, []));
   assert.equal(ana(), null, "dropped");
+});
+
+test("settings: feats are off by default, so no feat detection runs", () => {
+  const g = playedGame();
+  const kt = g.win.top.bonkKillTracker;
+  assert.equal(g.win.bonkverse.settings.get("feats"), false);
+  assert.equal(g.win.bonkverse.settings.get("killFeed"), true);
+  const settings = { map: {}, gt: 2, wl: 9, q: false, tl: false, tea: false, ga: "b", mo: "ard", bal: [] };
+  const disc = (x) => ({ x, y: 0, xv: 0, yv: 0, da: 0, team: 1 });
+  let n = 700;
+  const base = { rc: 1, fte: -1, lscr: -1, scores: [], discDeaths: [] };
+  const step = (state, extra = {}) => kt.onHeadStep({ step: n++, state: { ...base, ...state }, settings, extra: { bumps: [], arrowHits: [], arrowClashes: [], arrowWalls: [], ...extra } });
+  for (let i = 0; i < 5; i++) {
+    step({ discs: { 0: disc(0), 1: disc(10) } });
+    step({ discs: { 0: disc(0) }, discDeaths: [{ i: 1, f: 0, m: 1 }] }, { arrowHits: [{ shooter: 0, victim: 1, arrow: 0 }] });
+    for (let j = 0; j < 70; j++) step({ discs: { 0: disc(0), 1: disc(10) } });
+  }
+  assert.equal(kt.pendingFeedEvents.filter((e) => e.kind === "feat").length, 0, "no feats or milestones");
+  assert.ok(kt.pendingFeedEvents.some((e) => !e.kind && e.raw?.victimName), "kills still tracked");
 });
