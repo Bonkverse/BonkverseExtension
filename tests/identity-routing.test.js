@@ -20,10 +20,11 @@ function background(name = "Bonkverse (dev)") {
     crypto: { randomUUID: () => "u", subtle: {} },
     fetch: async () => { throw new Error("no network in tests"); },
     BonkverseIdentity: { createIdentity: () => fakeIdentity },
+    BonkverseUpdates: { createUpdates: () => ({ setApiBase() {}, state: async () => ({ ran: "updates.state" }), updateNow: async () => ({ ran: "updates.updateNow" }) }) },
     chrome: {
       runtime: {
         id: "abc",
-        getManifest: () => ({ name }),
+        getManifest: () => ({ name, version: "1.1.0" }),
         getURL: (p) => EXT + p,
         onMessage: { addListener: (fn) => { listener = fn; } },
         onInstalled: { addListener() {} },
@@ -82,6 +83,14 @@ test("only the popup can sign out or refresh; bonk.io may only read", async () =
   assert.deepEqual(await send({ type: "identity:get" }, BONK), { ran: "state" });
   assert.deepEqual(await send({ type: "identity:get" }, POPUP), { ran: "state" });
   assert.equal(await send({ type: "identity:get" }, CONNECT), "refused");
+});
+
+test("the update check answers the popup and bonk.io only", async () => {
+  const { send } = background();
+  assert.deepEqual(await send({ type: "updates:get" }, BONK), { ran: "updates.state" });
+  assert.deepEqual(await send({ type: "updates:updateNow" }, POPUP), { ran: "updates.updateNow" });
+  assert.equal(await send({ type: "updates:get" }, CONNECT), "refused");
+  assert.equal(await send({ type: "updates:get" }, { url: "https://bonk.io/gameframe-release.html", frameId: 3 }), "refused");
 });
 
 test("messages from other extensions or unknown kinds are refused", async () => {

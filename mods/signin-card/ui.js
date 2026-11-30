@@ -28,8 +28,19 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const enabled = () => (window.bonkverse?.settings ? window.bonkverse.settings.enabled('signinReminder') : true);
 
+  // Other cards (the update card) place themselves under this one on resize.
+  function nudgeOthers() {
+    try {
+      window.dispatchEvent(new Event('resize'));
+    } catch (_) {
+      /* no Event here (tests) */
+    }
+  }
+
   function hide() {
-    document.getElementById(ID)?.remove();
+    if (!document.getElementById(ID)) return;
+    document.getElementById(ID).remove();
+    nudgeOthers();
   }
 
   /** Below bonk's top bar, right edge at the Bonkverse button (or the frame's right). */
@@ -84,6 +95,7 @@
     });
     document.body.appendChild(card);
     position(card);
+    nudgeOthers();
   }
 
   async function check() {

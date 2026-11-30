@@ -123,6 +123,7 @@
         "mods/match-summary/ui.js",
         "mods/top-bar/ui.js",
         "mods/signin-card/ui.js",
+        "mods/update-card/ui.js",
         "mods/kill-tracker/ui.js",
         "mods/kill-tracker/mod.js",
         "mods/debug-overlay/ui.js",

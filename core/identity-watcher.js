@@ -90,12 +90,20 @@
     /* no storage events here (tests) */
   }
 
+  // What the page may ask for: who's signed in, and whether there's an update.
+  const OPS = { get: 'identity:get', updates: 'updates:get', updateNow: 'updates:updateNow' };
+
   window.addEventListener('message', async (e) => {
     // Same origin only (see storage-bridge.js for why not e.source).
     if (e.origin !== location.origin) return;
     const d = e.data;
-    if (!d || d.channel !== 'bonkverse:identity' || typeof d.id !== 'string' || d.op !== 'get') return;
-    const value = await current();
+    if (!d || d.channel !== 'bonkverse:identity' || typeof d.id !== 'string' || !Object.hasOwn(OPS, d.op)) return;
+    let value;
+    try {
+      value = d.op === 'get' ? await current() : await api.runtime.sendMessage({ type: OPS[d.op] });
+    } catch (_) {
+      value = undefined;
+    }
     window.postMessage({ channel: 'bonkverse:identity-reply', id: d.id, ok: Boolean(value), value }, location.origin);
   });
 })();

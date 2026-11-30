@@ -29,7 +29,7 @@ const DIRS = ["icons", "background", "core", "mods", "fonts"];
 
 // Background scripts in load order. Chrome's service worker loads the
 // rest itself (importScripts in background.js); Firefox gets the list.
-const BACKGROUND_SCRIPTS = ["background/identity.js", "background.js"];
+const BACKGROUND_SCRIPTS = ["background/identity.js", "background/updates.js", "background.js"];
 
 // Dev builds also talk to a local Bonkverse (`manage.py runserver`).
 const isDevHost = (pattern) => pattern.startsWith("http://localhost");

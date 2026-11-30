@@ -12,6 +12,10 @@ The Bonkverse browser extension for [bonk.io](https://bonk.io): a kill tracker a
 
 Loading the root gives you the dev build ("Bonkverse (dev)"), which also includes the Tournament prototype (press **T**).
 
+## Update reminder
+
+Once a day the extension asks `GET /api/ext/v1/version/` for the newest published version. If it's older, a small card on bonk.io (and a line in the popup) says so: **Update now** in Chrome, a store link in Firefox. After publishing a release, set `EXTENSION_LATEST_VERSION` on the site, plus `EXTENSION_CHROME_URL` / `EXTENSION_FIREFOX_URL` once the store pages exist.
+
 ## Build for the stores
 
 ```
@@ -59,6 +63,8 @@ To try it against a local site, load the dev build, run the site with `EXTENSION
 | `core/remember-relay.js` | Isolated, game frame: hands it to the background |
 | `core/identity-watcher.js` | Isolated, bonk.io top page: hands bonk.io's remember-me token to the background; answers the page's "who am I" |
 | `core/connect-bridge.js` | Isolated, bonkverse.io's connect page: hands its one-time code to the background |
+| `background/updates.js` | Background: asks the site for the newest version once a day; Update now (Chrome) |
+| `mods/update-card/ui.js` | Main page: "A new Bonkverse is out" card when this copy is older |
 | `background/identity.js` | Background: the Bonkverse sign-in (keys, connect, sign out, me, wear) |
 | `background.js` | Background: routes messages to it, only from where each belongs |
 | `boot.js` | Last script in each frame: hooks the game frame or starts the mods |

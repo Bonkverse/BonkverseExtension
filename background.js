@@ -12,11 +12,13 @@
  *   identity:get                      the popup, or bonk.io (the in-game panel, read only)
  *   identity:refresh / identity:signOut   the popup
  *
+ *   updates:get / updates:updateNow   the popup, or bonk.io (the update reminder)
+ *
  * Chrome runs this as a service worker (importScripts below); Firefox loads
- * background/identity.js first as a background script (build.js).
+ * background/identity.js and background/updates.js first (build.js).
  */
 if (typeof importScripts === 'function' && !globalThis.BonkverseIdentity) {
-  importScripts('background/identity.js');
+  importScripts('background/identity.js', 'background/updates.js');
 }
 
 (function () {
@@ -38,11 +40,26 @@ if (typeof importScripts === 'function' && !globalThis.BonkverseIdentity) {
     },
   });
 
+  // Firefox can't be asked to update now (no runtime.requestUpdateCheck
+  // there); its reminder links to the store page instead.
+  const firefox = typeof ext.runtime.getBrowserInfo === 'function';
+  const updates = globalThis.BonkverseUpdates.createUpdates({
+    fetch: (...args) => fetch(...args),
+    storage: ext.storage.local,
+    current: manifest.version,
+    browserName: firefox ? 'firefox' : 'chrome',
+    requestUpdateCheck: !firefox && typeof ext.runtime.requestUpdateCheck === 'function' ? () => ext.runtime.requestUpdateCheck() : undefined,
+    reload: () => ext.runtime.reload(),
+  });
+
   const ready = (async () => {
     if (!DEV) return;
     const got = await ext.storage.local.get('identity.apiBase');
     const base = got && got['identity.apiBase'];
-    if (base && SITES.includes(base)) identity.setApiBase(base);
+    if (base && SITES.includes(base)) {
+      identity.setApiBase(base);
+      updates.setApiBase(base);
+    }
   })();
 
   function from(sender) {
@@ -73,6 +90,8 @@ if (typeof importScripts === 'function' && !globalThis.BonkverseIdentity) {
     'identity:get': { from: ['extension', 'bonk'], run: () => identity.state() },
     'identity:refresh': { from: ['extension'], run: () => identity.refresh() },
     'identity:signOut': { from: ['extension'], run: () => identity.signOut() },
+    'updates:get': { from: ['extension', 'bonk'], run: () => updates.state() },
+    'updates:updateNow': { from: ['extension', 'bonk'], run: () => updates.updateNow() },
   };
 
   ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
