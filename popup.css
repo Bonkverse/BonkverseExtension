@@ -103,3 +103,20 @@ kbd {
   border-radius: 4px;
   padding: 0 4px;
 }
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #8fd3c4;
+  font: inherit;
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+[hidden] {
+  display: none !important;
+}

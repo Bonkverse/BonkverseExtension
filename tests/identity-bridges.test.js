@@ -101,3 +101,27 @@ test("bonkverse.identity.get() asks the watcher and resolves its answer", async 
   deliverMessage(win, { data: { channel: "bonkverse:identity-reply", id: data.id, ok: true, value: { account: "Alice" } } });
   assert.deepEqual(plain(await pending), { account: "Alice" });
 });
+
+test("the page hears when the sign-in changes", async () => {
+  const win = makePage("main");
+  win.postMessage = () => {};
+  load(win, "core/bonkverse-core.js");
+  const seen = [];
+  const stop = win.bonkverse.identity.onChange((v) => seen.push(plain(v)));
+  deliverMessage(win, { data: { channel: "bonkverse:identity-changed", value: { signedIn: true, account: "Alice" } } });
+  deliverMessage(win, { data: { channel: "bonkverse:identity-changed", value: { signedIn: false } }, origin: "https://evil.example" });
+  stop();
+  deliverMessage(win, { data: { channel: "bonkverse:identity-changed", value: { signedIn: false } } });
+  assert.deepEqual(seen, [{ signedIn: true, account: "Alice" }]);
+});
+
+test("the watcher tells the page when the background's state changes", async () => {
+  const { win, posted } = page({ answer: async (m) => (m.type === "identity:get" ? { signedIn: true, account: "Alice" } : undefined) });
+  let onChanged;
+  win.chrome.storage = { onChanged: { addListener: (fn) => { onChanged = fn; } } };
+  load(win, "core/identity-watcher.js");
+  await onChanged({ other: {} }, "local");
+  await onChanged({ identity: {} }, "local");
+  await flush();
+  assert.deepEqual(posted.map((p) => p.data), [{ channel: "bonkverse:identity-changed", value: { signedIn: true, account: "Alice" } }]);
+});
