@@ -8,11 +8,12 @@ const ROOT = path.join(__dirname, "..");
 const EXT = "chrome-extension://abc/";
 
 /** Runs background.js with a fake chrome and a fake identity; returns send(). */
-function background(name = "Bonkverse (dev)") {
+function background(name = "Bonkverse (dev)", overrides = {}) {
   let listener;
   const ran = [];
+  const opened = [];
   const fakeIdentity = new Proxy({}, {
-    get: (_, prop) => (prop === "setApiBase" ? () => {} : async (...args) => { ran.push([prop, ...args]); return { ran: prop }; }),
+    get: (_, prop) => (prop === "setApiBase" ? () => {} : prop in overrides ? overrides[prop] : async (...args) => { ran.push([prop, ...args]); return { ran: prop }; }),
   });
   const ctx = {
     console: { log() {} },
@@ -29,6 +30,7 @@ function background(name = "Bonkverse (dev)") {
         onMessage: { addListener: (fn) => { listener = fn; } },
         onInstalled: { addListener() {} },
       },
+      tabs: { create: async (o) => { opened.push(o.url); } },
       storage: { local: { get: async () => ({}), set: async () => {} } },
     },
   };
@@ -40,7 +42,7 @@ function background(name = "Bonkverse (dev)") {
       const async = listener(message, { id: "abc", frameId: 0, ...sender }, resolve);
       if (!async) resolve("refused");
     });
-  return { send, ran };
+  return { send, ran, opened, fakeIdentity };
 }
 
 const BONK = { url: "https://bonk.io/" };
@@ -114,4 +116,40 @@ test("release builds don't accept a local server's connect page", async () => {
   assert.equal(await send({ type: "identity:connect", code: "c" }, { url: "http://localhost:8000/extension/connect/" }), "refused");
   const dev = background("Bonkverse (dev)");
   assert.deepEqual(await dev.send({ type: "identity:connect", code: "c" }, { url: "http://localhost:8000/extension/connect/" }), { ran: "connect" });
+});
+
+test("a login's tokens are taken only from the game frame, as plain strings", async () => {
+  const { send, ran } = background();
+  const GAME = { url: "https://bonk.io/gameframe-release.html", frameId: 3 };
+  const m = { type: "identity:bonkTokens", remember: "r", session: "s", name: "Alice", typed: true };
+  assert.deepEqual(await send(m, GAME), { ran: "onBonkTokens" });
+  assert.equal(await send(m, BONK), "refused", "the top page never sees a login's answer");
+  assert.equal(await send(m, CONNECT), "refused");
+  assert.equal(await send(m, POPUP), "refused");
+  await send({ type: "identity:bonkTokens", remember: 5, session: {}, name: 7, typed: "yes" }, GAME);
+  assert.deepEqual(JSON.parse(JSON.stringify(ran.map((r) => r[1]))), [
+    { remember: "r", session: "s", name: "Alice", typed: true },
+    { remember: null, session: null, name: null, typed: false },
+  ]);
+});
+
+test("Link runs from the popup or bonk.io, and the background opens the page when it must", async () => {
+  const { send, opened } = background();
+  // The fake identity answers { ran: "link" }: not linked, no connectUrl.
+  const r = await send({ type: "identity:link" }, POPUP);
+  assert.deepEqual(JSON.parse(JSON.stringify(r)), { opened: false });
+  assert.equal(await send({ type: "identity:link" }, CONNECT), "refused");
+  assert.deepEqual(opened, []);
+});
+
+test("Link that can't link opens the connect page from the background", async () => {
+  const url = "https://bonkverse.io/extension/connect/?account=Arc%20Box";
+  const { send, opened } = background("Bonkverse (dev)", { link: async () => ({ ok: false, connectUrl: url, state: {} }) });
+  const r = await send({ type: "identity:link" }, BONK);
+  assert.equal(r.opened, true);
+  assert.deepEqual(opened, [url]);
+
+  const linked = background("Bonkverse (dev)", { link: async () => ({ ok: true, state: {} }) });
+  assert.equal((await linked.send({ type: "identity:link" }, POPUP)).ok, true);
+  assert.deepEqual(linked.opened, []);
 });

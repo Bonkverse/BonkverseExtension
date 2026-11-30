@@ -201,9 +201,11 @@
 
     // ── Who the extension is signed in as (main page) ──────────────────────
     // Asks core/identity-watcher.js (isolated world), which asks the
-    // background. Read only, and never a key: { signedIn, account, main,
-    // group, connectedForWear, source, signedOut, error, connectUrl }, or
-    // null when the extension can't say (tests, a reloaded extension).
+    // background. Never a key: { signedIn, account, main, group, wear,
+    // source, signedOut, error, connectUrl }, or null when the extension
+    // can't say (tests, a reloaded extension). link() asks it to link the
+    // account playing: without a tab if it can, else it opens the connect
+    // page itself.
     identity: {
       _pending: new Map(),
       _watchers: new Set(),
@@ -241,8 +243,12 @@
       get() {
         return this._ask('get');
       },
-      /** Asks core/identity-watcher.js; `op` is one it allows ('get', 'updates', 'updateNow'). */
-      _ask(op) {
+      /** { ok, opened, state }: linked here, or the connect page opened. */
+      link() {
+        return this._ask('link', 20000);
+      },
+      /** Asks core/identity-watcher.js; `op` is one it allows ('get', 'link', 'updates', 'updateNow'). */
+      _ask(op, wait = 3000) {
         const self = this;
         self._listen();
         return new Promise((resolve) => {
@@ -250,7 +256,7 @@
           const timer = setTimeout(() => {
             self._pending.delete(id);
             resolve(null);
-          }, 3000);
+          }, wait);
           self._pending.set(id, (value) => {
             clearTimeout(timer);
             resolve(value);

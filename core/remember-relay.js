@@ -1,11 +1,12 @@
 /**
  * Bonkverse — remember-relay.js  (isolated world, bonk.io game frame)
  *
- * Passes the remember-me token core/remember-tap.js noticed (bonk.io's
- * login answer, or its automatic login) to the background, which signs the
- * extension in with it (background/identity.js).
+ * Passes the sign-in tokens core/remember-tap.js noticed (bonk.io's login
+ * answer, or its automatic login) to the background, which signs the
+ * extension in with them or keeps Bonkverse's copy fresh
+ * (background/identity.js).
  *
- *   from the page  { channel: 'bonkverse:remember', token, typed }
+ *   from the page  { channel: 'bonkverse:remember', remember, session, name, typed }
  *                  { channel: 'bonkverse:bonk-session', name | null, loading }
  */
 (function () {
@@ -34,14 +35,19 @@
       }
       return;
     }
-    if (!d || d.channel !== 'bonkverse:remember' || typeof d.token !== 'string' || !d.token || d.token.length > 512) return;
+    if (!d || d.channel !== 'bonkverse:remember') return;
+    const remember = typeof d.remember === 'string' && d.remember && d.remember.length <= 512 ? d.remember : null;
+    const session = typeof d.session === 'string' && d.session && d.session.length <= 2000 ? d.session : null;
+    if (!remember && !session) return;
+    const name = typeof d.name === 'string' && d.name.length <= 40 ? d.name : null;
     const typed = d.typed === true;
     // A typed login always goes through (it may follow a Sign out); repeats
     // of bonk's automatic login don't.
-    if (d.token === last && !typed) return;
-    last = d.token;
+    const seen = `${remember || ''}\n${session || ''}`;
+    if (seen === last && !typed) return;
+    last = seen;
     try {
-      Promise.resolve(api.runtime.sendMessage({ type: 'identity:rememberToken', token: d.token, typed })).catch(() => {});
+      Promise.resolve(api.runtime.sendMessage({ type: 'identity:bonkTokens', remember, session, name, typed })).catch(() => {});
     } catch (_) {
       /* the extension was reloaded */
     }

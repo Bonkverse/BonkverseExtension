@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 const { makePage, load } = require("./helpers/page");
 
 /** The main page with a fake bonkverse (events, identity, settings) and fake timers. */
-function setup({ state = { bonkAccount: "The Saucy Tulip", signedIn: false, signedOut: false, connectUrl: "https://bonkverse.io/extension/connect/" }, reminder = true } = {}) {
+function setup({ state = { bonkAccount: "The Saucy Tulip", signedIn: false, signedOut: false, connectUrl: "https://bonkverse.io/extension/connect/" }, reminder = true, linkAnswer = { ok: false, opened: true } } = {}) {
+  const links = [];
   const win = makePage("main");
   // Just enough DOM for the card: elements by id, attributes, click.
   const byId = new Map();
@@ -35,7 +36,7 @@ function setup({ state = { bonkAccount: "The Saucy Tulip", signedIn: false, sign
   win.open = (url) => opened.push(url);
   win.bonkverse = {
     on: (name, fn) => { listeners[name] = fn; },
-    identity: { get: async () => state, onChange: (fn) => { identityWatcher = fn; } },
+    identity: { get: async () => state, link: async () => { links.push(1); return linkAnswer; }, onChange: (fn) => { identityWatcher = fn; } },
     settings: {
       enabled: (k) => (k === "signinReminder" ? settings.reminder : true),
       set: (k, v) => { if (k === "signinReminder") settings.reminder = v; },
@@ -44,7 +45,7 @@ function setup({ state = { bonkAccount: "The Saucy Tulip", signedIn: false, sign
   };
   load(win, "mods/signin-card/ui.js");
   const runTimers = async () => { while (timers.length) await timers.shift()(); };
-  return { win, listeners, runTimers, opened, settings, identityWatcher: (s) => identityWatcher(s) };
+  return { win, listeners, runTimers, opened, settings, links, identityWatcher: (s) => identityWatcher(s) };
 }
 
 const card = (win) => win.document.getElementById("bonkverseSigninCard");
@@ -81,13 +82,23 @@ test("no card without a bonk.io login (guests)", async () => {
   assert.equal(card(win), null);
 });
 
-test("Connect opens the connect page; Don't show again turns the setting off", async () => {
-  const { win, listeners, runTimers, opened, settings } = setup();
+test("Link asks the extension to link (it opens the page itself if it must); Don't show again turns the setting off", async () => {
+  const { win, listeners, runTimers, opened, links, settings } = setup();
   listeners.bonkLogin({ name: "A" });
   await runTimers();
   card(win).querySelector('[data-act="connect"]').click();
-  assert.deepEqual(opened, ["https://bonkverse.io/extension/connect/"]);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(links.length, 1);
+  assert.deepEqual(opened, [], "the extension answered: no window from the page");
   assert.equal(card(win), null);
+
+  // An extension that doesn't answer (older, or reloaded): the page opens it.
+  const old = setup({ linkAnswer: null });
+  old.listeners.bonkLogin({ name: "A" });
+  await old.runTimers();
+  card(old.win).querySelector('[data-act="connect"]').click();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(old.opened, ["https://bonkverse.io/extension/connect/"]);
 
   const b = setup();
   b.listeners.bonkLogin({ name: "A" });

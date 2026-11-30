@@ -270,7 +270,7 @@
     const link = a.connectUrl ? `<button type="button" class="kt-btn" id="ktConnect">Link</button>` : '';
     const help = a.signedOut
       ? 'This browser was unlinked. Log in on bonk.io again, or link on bonkverse.io.'
-      : 'Not linked to Bonkverse yet (soon: your stats saved to your profile). Log in with “Remember me”, or link on bonkverse.io.';
+      : 'Not linked to Bonkverse yet (soon: your stats saved to your profile). Log in on bonk.io again, or link it from the Bonkverse button.';
     return row(`Playing as ${esc(a.bonkAccount)}`, help, link);
   }
   async function fillAccount(known) {

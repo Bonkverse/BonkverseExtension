@@ -1,17 +1,23 @@
 /**
  * Bonkverse — remember-tap.js  (MAIN world, bonk.io game frame)
  *
- * Notices bonk.io's remember-me token where bonk itself handles it
+ * Notices bonk.io's sign-in tokens where bonk itself handles them
  * (docs: github.com/WolfRichie/Demystify-Bonk, "Account Endpoints"):
  *
- *   login_legacy.php / register_legacy.php  → `rememberToken` in the answer,
- *                                              when "Remember me" was ticked
+ *   login_legacy.php / register_legacy.php  → `token` (the session token,
+ *                                              every login) and, when
+ *                                              "Remember me" was ticked,
+ *                                              `rememberToken` in the answer
  *   login_auto.php                          → `rememberToken` in the request
  *                                              (bonk's automatic login on a
- *                                              later visit), if it succeeds
+ *                                              later visit) and `token` in
+ *                                              the answer, if it succeeds
  *
- * and hands it to core/remember-relay.js (isolated world, same frame),
- * which passes it to the background (background/identity.js). bonk sends
+ * and hands them to core/remember-relay.js (isolated world, same frame),
+ * which passes them to the background (background/identity.js). Any login
+ * proves who's playing (site measurement, 2026-11-30): the background signs
+ * in with the remember-me token when there is one, else the session token,
+ * and sends Bonkverse every newer token after that (the freshest wins). bonk sends
  * these with XMLHttpRequest and a form-encoded body. Passwords are never
  * read. Wraps the prototype once, alongside any other mod's wrapper.
  */
@@ -37,9 +43,12 @@
   // `typed`: from a password the player just typed (login_legacy /
   // register_legacy), not bonk's automatic login. After a Sign out, only a
   // typed login signs the extension back in.
-  function hand(token, typed) {
-    if (typeof token !== 'string' || !token || token.length > 512) return;
-    window.postMessage({ channel: CHANNEL, token, typed }, location.origin);
+  const usable = (token, max) => (typeof token === 'string' && token && token.length <= max ? token : null);
+  function hand({ remember, session, name, typed }) {
+    remember = usable(remember, 512);
+    session = usable(session, 2000);
+    if (!remember && !session) return;
+    window.postMessage({ channel: CHANNEL, remember, session, name: name || null, typed }, location.origin);
   }
 
   function field(body, name) {
@@ -96,8 +105,12 @@
         } catch (_) {
           /* no bonkverse here (tests) */
         }
-        if (script === 'login_auto') hand(sent, false);
-        else hand(answer.rememberToken, true);
+        hand({
+          remember: script === 'login_auto' ? sent : answer.rememberToken,
+          session: answer.token,
+          name,
+          typed: script !== 'login_auto',
+        });
       });
     }
     return send.apply(this, arguments);
