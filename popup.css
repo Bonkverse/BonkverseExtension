@@ -153,3 +153,10 @@ kbd {
   margin-top: 10px;
   border: 1px solid #e5bf68;
 }
+
+.btn--quiet {
+  border-color: transparent;
+  color: #a9b8c6;
+  font-weight: 500;
+  font-size: 13px;
+}

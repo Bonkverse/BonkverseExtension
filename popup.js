@@ -31,6 +31,36 @@
     return node;
   }
 
+  function perks() {
+    return el(
+      'ul',
+      { className: 'perks' },
+      el('li', {}, el('span', { className: 'tag', textContent: 'Now' }), ' Bonkverse knows it’s you, here and on bonkverse.io.'),
+      el('li', {}, el('span', { className: 'tag tag--soon', textContent: 'Soon' }), ' Your kills, hit rate and wins saved to your profile.'),
+    );
+  }
+
+  function connectButton(state, label) {
+    const connect = el('button', { type: 'button', className: 'btn btn--primary', textContent: label });
+    connect.addEventListener('click', () => {
+      ext.tabs.create({ url: state.connectUrl });
+      window.close();
+    });
+    return connect;
+  }
+
+  function unlinkButton() {
+    const out = el('button', { type: 'button', className: 'btn btn--quiet', textContent: 'Unlink this browser' });
+    out.title = 'Forget every account linked on this browser (for a shared computer)';
+    out.addEventListener('click', async () => {
+      out.disabled = true;
+      render(await ask('identity:signOut'));
+    });
+    return out;
+  }
+
+  // Follows whoever is logged in on bonk.io (owner, 2026-11-29): linked,
+  // not linked yet, or nobody.
   function render(state) {
     box.replaceChildren();
     if (!state) {
@@ -38,8 +68,7 @@
       return;
     }
     if (state.signedIn) {
-      const name = el('strong', { textContent: state.account });
-      box.append(el('p', { className: 'status' }, 'Signed in as ', name));
+      box.append(el('p', { className: 'status' }, 'Signed in as ', el('strong', { textContent: state.account })));
       // The rest of the group, as a count first (a group can be long).
       const others = (state.group || []).filter((n) => n !== state.account);
       if (others.length) {
@@ -54,37 +83,35 @@
         });
         box.append(el('p', { className: 'muted' }, more), list);
       }
-      const out = el('button', { type: 'button', className: 'btn', textContent: 'Sign out' });
-      out.addEventListener('click', async () => {
-        out.disabled = true;
-        render(await ask('identity:signOut'));
-      });
-      box.append(out);
+      box.append(unlinkButton());
       return;
     }
-    box.append(el('p', { className: 'status', textContent: 'Not signed in' }));
-    if (state.signedOut) {
-      box.append(el('p', { className: 'muted', textContent: 'You signed out. Log in on bonk.io again, or connect here, to sign back in.' }));
+    if (state.bonkAccount) {
+      box.append(el('p', { className: 'status' }, 'Playing as ', el('strong', { textContent: state.bonkAccount })));
+      if (state.signedOut) {
+        box.append(el('p', { className: 'muted', textContent: 'This browser was unlinked. Log in on bonk.io again, or link here, to link it back.' }));
+      } else {
+        box.append(el('p', { className: 'muted', textContent: 'Not linked to Bonkverse yet. Linking it:' }), perks());
+        box.append(el('p', { className: 'muted', textContent: 'Easiest: log in on bonk.io with “Remember me” ticked. Or:' }));
+      }
+      box.append(connectButton(state, 'Link on bonkverse.io'));
     } else {
-      box.append(el('p', { className: 'muted', textContent: 'Signing in links your bonk.io account to Bonkverse:' }));
+      box.append(el('p', { className: 'status', textContent: 'Not logged in on bonk.io' }));
+      const linked = state.linkedHere || [];
       box.append(
-        el(
-          'ul',
-          { className: 'perks' },
-          el('li', {}, el('span', { className: 'tag', textContent: 'Now' }), ' Bonkverse knows it’s you, here and on bonkverse.io.'),
-          el('li', {}, el('span', { className: 'tag tag--soon', textContent: 'Soon' }), ' Your kills, hit rate and wins saved to your profile.'),
-        ),
+        el('p', {
+          className: 'muted',
+          textContent: linked.length
+            ? `Log in on bonk.io and Bonkverse knows it’s you. Linked on this browser: ${linked.join(', ')}.`
+            : 'Log in on bonk.io (not as a guest) to link your account to Bonkverse.',
+        }),
       );
-      box.append(el('p', { className: 'muted', textContent: 'Easiest: log in on bonk.io with “Remember me” ticked. Or:' }));
+      if (!linked.length) box.append(perks());
+      if (linked.length) box.append(unlinkButton());
     }
-    const connect = el('button', { type: 'button', className: 'btn btn--primary', textContent: 'Connect on bonkverse.io' });
-    connect.addEventListener('click', () => {
-      ext.tabs.create({ url: state.connectUrl });
-      window.close();
-    });
-    box.append(connect);
     if (state.error && ERRORS[state.error]) box.append(el('p', { className: 'note', textContent: ERRORS[state.error] }));
   }
+
 
   // A newer Bonkverse? One line and the way to get it.
   async function renderUpdate() {

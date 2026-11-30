@@ -42,7 +42,8 @@ The extension knows which Bonkverse account you are (RFC-0007 phase 3, site ADR 
 
 - **By itself:** if you log in on bonk.io with "Remember me", bonk.io answers with a remember-me token (`login_legacy.php`), and sends it again on later visits (`login_auto.php`). `core/remember-tap.js` notices it in the game frame and `core/remember-relay.js` hands it to the background, which trades it for the extension's own key (`POST /api/ext/v1/session/`). `core/identity-watcher.js` also looks for it in bonk.io's stored cookies and storage, for a player already logged in. Endpoints: [Demystify-Bonk](https://github.com/WolfRichie/Demystify-Bonk).
 - **Otherwise:** the popup's **Connect on bonkverse.io** opens `/extension/connect/`; pressing Connect there hands `core/connect-bridge.js` a one-time code, traded for a key (`POST /api/ext/v1/connect/`).
-- **Sign out** in the popup ends every key and stops the automatic sign-in until you connect again.
+- **It follows bonk.io:** whoever is logged in on bonk.io is who Bonkverse sees. A linked account shows "Signed in as …"; one not linked yet shows "Playing as …" with Link; logged out or a guest, nobody. Links stay on this browser while you're logged out (inactive), so logging back in is instant.
+- **Unlink this browser** in the popup ends every key here and stops linking by itself until you type your bonk.io password or connect again.
 
 Keys and tokens stay in the background (`background/identity.js`, extension storage); pages and the panel only ever see the account name. Messages are accepted only from where they belong (`background.js`).
 

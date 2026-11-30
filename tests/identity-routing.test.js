@@ -67,6 +67,15 @@ test("only the game frame (which sees bonk's login requests) can say typed", asy
   assert.deepEqual(ran.map((r) => JSON.stringify(r[2])), ['{"typed":true}', '{"typed":false}', '{"typed":false}']);
 });
 
+test("who's logged in on bonk.io is taken only from the game frame, with its tab", async () => {
+  const { send, ran } = background();
+  const GAME = { url: "https://bonk.io/gameframe-release.html", frameId: 3, tab: { id: 42 } };
+  assert.deepEqual(await send({ type: "identity:bonkAccount", name: "Alice" }, GAME), { ran: "setBonkAccount" });
+  assert.equal(await send({ type: "identity:bonkAccount", name: "Alice" }, BONK), "refused");
+  assert.equal(await send({ type: "identity:bonkAccount", name: "Alice" }, POPUP), "refused");
+  assert.equal(JSON.stringify(ran.at(-1)), JSON.stringify(["setBonkAccount", "Alice", { tabId: 42, loading: false }]));
+});
+
 test("a connect code is taken only from the connect page", async () => {
   const { send } = background();
   assert.deepEqual(await send({ type: "identity:connect", code: "c" }, CONNECT), { ran: "connect" });

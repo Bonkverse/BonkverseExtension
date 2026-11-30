@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { makePage, load } = require("./helpers/page");
 
 /** The main page with a fake bonkverse (events, identity, settings) and fake timers. */
-function setup({ state = { signedIn: false, signedOut: false, connectUrl: "https://bonkverse.io/extension/connect/" }, reminder = true } = {}) {
+function setup({ state = { bonkAccount: "The Saucy Tulip", signedIn: false, signedOut: false, connectUrl: "https://bonkverse.io/extension/connect/" }, reminder = true } = {}) {
   const win = makePage("main");
   // Just enough DOM for the card: elements by id, attributes, click.
   const byId = new Map();
@@ -68,6 +68,13 @@ test("no card when the extension is signed in, signed out on purpose, or the rem
   }
 });
 
+test("no card when bonk.io says nobody is logged in", async () => {
+  const { win, listeners, runTimers } = setup({ state: { bonkAccount: null, signedIn: false, connectUrl: "x" } });
+  listeners.bonkLogin({ name: "A" });
+  await runTimers();
+  assert.equal(card(win), null);
+});
+
 test("no card without a bonk.io login (guests)", async () => {
   const { win, runTimers } = setup();
   await runTimers();
@@ -93,6 +100,6 @@ test("the card goes away once the extension signs in", async () => {
   const { win, listeners, runTimers, identityWatcher } = setup();
   listeners.bonkLogin({ name: "A" });
   await runTimers();
-  identityWatcher({ signedIn: true });
+  identityWatcher({ bonkAccount: "The Saucy Tulip", signedIn: true });
   assert.equal(card(win), null);
 });
