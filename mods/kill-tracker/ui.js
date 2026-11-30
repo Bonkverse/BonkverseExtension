@@ -267,8 +267,8 @@
     const help = !a
       ? 'Reload bonk.io if this stays.'
       : a.signedOut
-        ? 'You signed out. Connect again on bonkverse.io to sign back in.'
-        : 'Log in on bonk.io with “Remember me” and it signs in by itself, or connect on bonkverse.io.';
+        ? 'You signed out. Log in on bonk.io again, or connect on bonkverse.io, to sign back in.'
+        : 'Link your bonk.io account so Bonkverse knows it’s you (soon: your stats saved to your profile). Log in with “Remember me”, or connect on bonkverse.io.';
     const button = a && a.connectUrl ? `<button type="button" class="kt-btn" id="ktConnect">Connect</button>` : '';
     return `<div class="kt-switch"><span class="kt-switch-text"><span class="kt-switch-label">Not signed in</span><span class="kt-switch-help">${esc(help)}</span></span>${button}</div>`;
   }

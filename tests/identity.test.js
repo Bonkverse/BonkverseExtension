@@ -125,6 +125,25 @@ test("signing out tells the site, forgets keys, and stops signing in by itself",
   assert.equal(calls.filter((c) => c.path === "session/").length, 1, "no automatic sign-in after a sign-out");
 });
 
+test("after Sign out, a typed bonk.io login signs back in; bonk's automatic one doesn't", async () => {
+  const { id, calls } = setup({
+    "session/": [ok({ key: "bvx_a", ...ME }, 201), ok({ key: "bvx_b", ...ME }, 201)],
+    "signout/": [ok({})],
+  });
+  await id.onRememberToken("tok");
+  await id.signOut();
+
+  assert.equal((await id.onRememberToken("auto-tok")).signedIn, false);
+  const s = await id.onRememberToken("typed-tok", { typed: true });
+
+  assert.equal(s.signedIn, true);
+  assert.equal(s.signedOut, false);
+  const sessions = calls.filter((c) => c.path === "session/");
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[1].body.typed, true);
+  assert.equal(sessions[0].body.typed, undefined);
+});
+
 test("the site saying signed_out stops the automatic sign-in too", async () => {
   const { id, calls } = setup({ "session/": [fail("signed_out", 403)] });
   assert.equal((await id.onRememberToken("tok")).signedOut, true);

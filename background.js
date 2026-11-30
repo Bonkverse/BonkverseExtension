@@ -81,7 +81,11 @@ if (typeof importScripts === 'function' && !globalThis.BonkverseIdentity) {
   }
 
   const handlers = {
-    'identity:rememberToken': { from: ['bonk', 'bonkGame'], run: (m) => identity.onRememberToken(m.token) },
+    // Only the game frame sees bonk's login requests, so only it can say `typed`.
+    'identity:rememberToken': {
+      from: ['bonk', 'bonkGame'],
+      run: (m, who) => identity.onRememberToken(m.token, { typed: who.kind === 'bonkGame' && m.typed === true }),
+    },
     'identity:connect': { from: ['connect'], run: (m) => identity.connect(m.code) },
     'identity:get': { from: ['extension', 'bonk'], run: () => identity.state() },
     'identity:refresh': { from: ['extension'], run: () => identity.refresh() },
@@ -95,7 +99,7 @@ if (typeof importScripts === 'function' && !globalThis.BonkverseIdentity) {
     const who = handler && from(sender);
     if (!handler || !who || !handler.from.includes(who.kind)) return false;
     ready
-      .then(() => handler.run(message))
+      .then(() => handler.run(message, who))
       .then(sendResponse, (err) => sendResponse({ ok: false, error: String((err && err.message) || err) }));
     return true; // answers later
   });

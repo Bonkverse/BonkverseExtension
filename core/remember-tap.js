@@ -22,9 +22,12 @@
   const SCRIPT = /\/scripts\/(login_legacy|register_legacy|login_auto)\.php(\?|$)/;
   const CHANNEL = 'bonkverse:remember';
 
-  function hand(token) {
+  // `typed`: from a password the player just typed (login_legacy /
+  // register_legacy), not bonk's automatic login. After a Sign out, only a
+  // typed login signs the extension back in.
+  function hand(token, typed) {
     if (typeof token !== 'string' || !token || token.length > 512) return;
-    window.postMessage({ channel: CHANNEL, token }, location.origin);
+    window.postMessage({ channel: CHANNEL, token, typed }, location.origin);
   }
 
   function field(body, name) {
@@ -71,7 +74,15 @@
           return;
         }
         if (!answer || answer.r !== 'success') return;
-        hand(script === 'login_auto' ? sent : answer.rememberToken);
+        // Logged in on bonk.io (never the token): the sign-in card's cue.
+        try {
+          const name = typeof answer.username === 'string' ? answer.username.slice(0, 40) : '';
+          window.bonkverse?.emit?.('bonkLogin', { name, remembered: Boolean(sent || answer.rememberToken) });
+        } catch (_) {
+          /* no bonkverse here (tests) */
+        }
+        if (script === 'login_auto') hand(sent, false);
+        else hand(answer.rememberToken, true);
       });
     }
     return send.apply(this, arguments);

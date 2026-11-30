@@ -62,11 +62,21 @@
       box.append(out);
       return;
     }
-    const lead = state.signedOut
-      ? 'You signed out. Connect to sign back in.'
-      : 'Log in on bonk.io with “Remember me” and this signs in by itself. Or connect here:';
     box.append(el('p', { className: 'status', textContent: 'Not signed in' }));
-    box.append(el('p', { className: 'muted', textContent: lead }));
+    if (state.signedOut) {
+      box.append(el('p', { className: 'muted', textContent: 'You signed out. Log in on bonk.io again, or connect here, to sign back in.' }));
+    } else {
+      box.append(el('p', { className: 'muted', textContent: 'Signing in links your bonk.io account to Bonkverse:' }));
+      box.append(
+        el(
+          'ul',
+          { className: 'perks' },
+          el('li', {}, el('span', { className: 'tag', textContent: 'Now' }), ' Bonkverse knows it’s you, here and on bonkverse.io.'),
+          el('li', {}, el('span', { className: 'tag tag--soon', textContent: 'Soon' }), ' Your kills, hit rate and wins saved to your profile.'),
+        ),
+      );
+      box.append(el('p', { className: 'muted', textContent: 'Easiest: log in on bonk.io with “Remember me” ticked. Or:' }));
+    }
     const connect = el('button', { type: 'button', className: 'btn btn--primary', textContent: 'Connect on bonkverse.io' });
     connect.addEventListener('click', () => {
       ext.tabs.create({ url: state.connectUrl });

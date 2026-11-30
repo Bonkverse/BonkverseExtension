@@ -37,9 +37,9 @@
     } catch (_) {
       /* frame not ready */
     }
-    // Under the sign-in card when both show.
+    // Under the sign-in card when both show (it nudges us when it comes and goes).
     const other = document.getElementById('bonkverseSigninCard');
-    if (other) top = other.getBoundingClientRect().bottom + 8;
+    if (other) top = Math.max(top, other.getBoundingClientRect().bottom + 8);
     card.style.top = `${Math.max(8, top)}px`;
     card.style.right = `${right}px`;
   }
