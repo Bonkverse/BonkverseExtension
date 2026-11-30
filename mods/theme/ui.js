@@ -98,6 +98,14 @@ html[data-bv-theme="bonk"] .bvs-tab { font-family: futurept_b1, sans-serif; }
 html[data-bv-theme="bonk"] .bvs-tab.active { color: #000; border-bottom-color: #344150; }
 html[data-bv-theme="bonk"] .bvs-grid { stroke: #b0bec5; }
 html[data-bv-theme="bonk"] .bvs-chart circle { stroke: #cfd8dc; }
+/* Sign-in card: a small bonk window */
+html[data-bv-theme="bonk"] #bonkverseSigninCard {
+  --bv-card: #cfd8dc; --bv-outline: #b0bec5; --bv-text: #000; --bv-muted: #505050; --bv-link: #24566e; --bv-gold: #8a5a00;
+  border: 0; border-radius: 7px; box-shadow: rgba(0, 0, 0, .63) 1px 1px 5px -2px;
+  font-family: futurept_medium, "Jost", system-ui, sans-serif;
+}
+html[data-bv-theme="bonk"] #bonkverseSigninCard .bvsc-title { font-family: futurept_b1, sans-serif; font-weight: normal; }
+html[data-bv-theme="bonk"] #bonkverseSigninCard .bvsc-primary { background: #795548; border: 0; border-radius: 2px; color: #fff; font-family: futurept_b1, sans-serif; font-weight: normal; }
 /* Big feat animation: bonk's slate title bar look */
 html[data-bv-theme="bonk"] #bonkverseCallouts { font-family: futurept_b1, sans-serif; }
 html[data-bv-theme="bonk"] .bvc-card { background: #344150; border: 0; border-radius: 7px; box-shadow: rgba(0, 0, 0, .63) 1px 1px 5px -2px; }

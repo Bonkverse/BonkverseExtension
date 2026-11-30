@@ -74,6 +74,13 @@
           return;
         }
         if (!answer || answer.r !== 'success') return;
+        // Logged in on bonk.io (never the token): the sign-in card's cue.
+        try {
+          const name = typeof answer.username === 'string' ? answer.username.slice(0, 40) : '';
+          window.bonkverse?.emit?.('bonkLogin', { name, remembered: Boolean(sent || answer.rememberToken) });
+        } catch (_) {
+          /* no bonkverse here (tests) */
+        }
         if (script === 'login_auto') hand(sent, false);
         else hand(answer.rememberToken, true);
       });

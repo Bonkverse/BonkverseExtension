@@ -85,3 +85,13 @@ test("the relay always passes a typed login, even the same token again", async (
   await flush();
   assert.deepEqual(sent.map((m) => m.typed), [false, true]);
 });
+
+test("a bonk.io login is announced with the name, never the token", () => {
+  const { win, request } = frame();
+  const seen = [];
+  win.bonkverse = { emit: (name, payload) => seen.push([name, plain(payload)]) };
+  request(LEGACY, "username=Alice&password=x", { r: "success", username: "Alice", rememberToken: "" });
+  request(AUTO, "rememberToken=secret-token", { r: "success", username: "Alice" });
+  assert.deepEqual(seen, [["bonkLogin", { name: "Alice", remembered: false }], ["bonkLogin", { name: "Alice", remembered: true }]]);
+  assert.ok(!JSON.stringify(seen).includes("secret-token"));
+});

@@ -120,3 +120,29 @@ kbd {
 [hidden] {
   display: none !important;
 }
+
+.perks {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: #c9d4dc;
+}
+
+.tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8fd3c4;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 0 6px;
+  margin-right: 4px;
+}
+
+.tag--soon {
+  color: #e5bf68;
+}
