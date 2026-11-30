@@ -234,3 +234,10 @@ test("wear sends the skin with the key", async () => {
   assert.deepEqual(w.body, { skin_id: 7, slot: 2 });
   assert.equal(w.init.headers.Authorization, "Bearer k");
 });
+
+test("Link asks bonkverse.io for the account playing on bonk.io", async () => {
+  const { id } = setup({}, { bonk: "Arc Box" });
+  assert.equal((await id.state()).connectUrl, "https://bonkverse.io/extension/connect/?account=Arc%20Box");
+  await id.setBonkAccount(null);
+  assert.equal((await id.state()).connectUrl, "https://bonkverse.io/extension/connect/");
+});
