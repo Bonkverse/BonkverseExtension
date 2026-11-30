@@ -65,8 +65,17 @@ function buildManifest(source, target, opts = {}) {
   if (target === "firefox") {
     m.background = { scripts: BACKGROUND_SCRIPTS };
     m.browser_specific_settings = {
-      // 128: first Firefox with MAIN-world content scripts (RFC-0007 5.1).
-      gecko: { id: "bonkverse@bonkverse.io", strict_min_version: "128.0" },
+      gecko: {
+        id: "bonkverse@bonkverse.io",
+        // 140: the first Firefox that shows the data consent below at install
+        // (128 was the first with MAIN-world content scripts, RFC-0007 5.1).
+        strict_min_version: "140.0",
+        // Firefox's built-in data consent, required for new add-ons on AMO
+        // since 2025-11-03 (store/LISTING.md). The extension sends Bonkverse
+        // the sign-in tokens bonk.io gives your browser, which say who you
+        // are on bonk.io: "authentication information".
+        data_collection_permissions: { required: ["authenticationInfo"] },
+      },
     };
   } else if (target !== "chrome") {
     throw new Error(`Unknown target: ${target}`);
