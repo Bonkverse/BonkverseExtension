@@ -29,6 +29,7 @@
     { key: 'feats', group: 'In the game', label: 'Feats', help: 'Notice great plays, like a 360 kill or a long shot, with a small ⭐ message.', default: false },
     { key: 'featCallouts', group: 'In the game', label: 'Big feat animation', help: 'Your best plays also pop up big in the middle of the screen.', default: false, needs: 'feats' },
     { key: 'matchSummary', group: 'After a match', label: 'Show the match summary', help: 'Opens by itself when a match ends. You can always open it from History.', default: false },
+    { key: 'signinReminder', group: 'Controls', label: 'Sign-in reminder', help: 'A small card on bonk.io when Bonkverse doesn’t know it’s you yet.', default: true },
     { key: 'topBarButton', group: 'Controls', label: 'Bonkverse button in the top bar', help: 'A button next to bonk.io’s own buttons that opens this panel.', default: true },
     { key: 'tabKey', group: 'Controls', label: 'Tab key opens this panel', help: 'Press Tab to open or close it. Off if Tab gets in your way.', default: true },
     { key: 'debugOverlay', group: 'Advanced', label: 'Debug overlay', help: 'Speeds, bow angles and arrow paths drawn on the game. The ` key turns it on and off.', default: false },
