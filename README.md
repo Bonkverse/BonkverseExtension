@@ -41,8 +41,9 @@ Game events are emitted in the game frame and forwarded to the main page over `p
 The extension knows which Bonkverse account you are (RFC-0007 phase 3, site ADR 0029):
 
 - **By itself:** if you log in on bonk.io with "Remember me", bonk.io answers with a remember-me token (`login_legacy.php`), and sends it again on later visits (`login_auto.php`). `core/remember-tap.js` notices it in the game frame and `core/remember-relay.js` hands it to the background, which trades it for the extension's own key (`POST /api/ext/v1/session/`). `core/identity-watcher.js` also looks for it in bonk.io's stored cookies and storage, for a player already logged in. Endpoints: [Demystify-Bonk](https://github.com/WolfRichie/Demystify-Bonk).
-- **Otherwise:** the popup's **Connect on bonkverse.io** opens `/extension/connect/`; pressing Connect there hands `core/connect-bridge.js` a one-time code, traded for a key (`POST /api/ext/v1/connect/`).
-- **Sign out** in the popup ends every key and stops the automatic sign-in until you connect again.
+- **Otherwise:** the popup's **Link on bonkverse.io** opens `/extension/connect/`; pressing Connect there hands `core/connect-bridge.js` a one-time code, traded for a key (`POST /api/ext/v1/connect/`).
+- **It follows bonk.io:** whoever is logged in on bonk.io is who Bonkverse sees. A linked account shows "Signed in as …"; one not linked yet shows "Playing as …" with Link; logged out or a guest, nobody. Links stay on this browser while you're logged out (inactive), so logging back in is instant.
+- **Unlink this browser** in the popup ends every key here and stops linking by itself until you type your bonk.io password or connect again.
 
 Keys and tokens stay in the background (`background/identity.js`, extension storage); pages and the panel only ever see the account name. Messages are accepted only from where they belong (`background.js`).
 
@@ -71,7 +72,7 @@ To try it against a local site, load the dev build, run the site with `EXTENSION
 | `mods/kill-tracker/` | Live kill feed and game/round history |
 | `mods/tournament/` | Tournament prototype (dev builds only) |
 | `fonts/` | Jost, the Bonkverse UI font (SIL OFL, see `fonts/OFL.txt`) |
-| `popup.*` | Toolbar popup: who you're signed in as, Sign out or Connect |
+| `popup.*` | Toolbar popup: who's playing and whether it's linked; Link, or Unlink this browser |
 | `tests/` | `node --test` unit tests; `tests/helpers/page.js` is a tiny fake page for running the page scripts in Node |
 
 ## Roadmap

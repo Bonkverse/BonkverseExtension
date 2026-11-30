@@ -9,7 +9,8 @@ const flush = () => new Promise((r) => setImmediate(r));
 function frame() {
   const win = makePage("game");
   const posted = [];
-  win.postMessage = (data, targetOrigin) => posted.push({ data: plain(data), targetOrigin });
+  const sessions = [];
+  win.postMessage = (data, targetOrigin) => (data.channel === "bonkverse:remember" ? posted : sessions).push({ data: plain(data), targetOrigin });
   win.XMLHttpRequest = function () {
     this.listeners = {};
   };
@@ -24,7 +25,7 @@ function frame() {
     xhr.responseText = typeof answer === "string" ? answer : JSON.stringify(answer);
     for (const fn of xhr.listeners.load || []) fn();
   }
-  return { win, posted, request };
+  return { win, posted, sessions, request };
 }
 
 const LEGACY = "https://bonk2.io/scripts/login_legacy.php";
@@ -72,7 +73,7 @@ test("the relay passes a token to the background once", async () => {
   deliverMessage(win, { data, origin: "https://evil.example" });
   deliverMessage(win, { data: { channel: "bonkverse:remember", token: 5 } });
   await flush();
-  assert.deepEqual(sent, [{ type: "identity:rememberToken", token: "abc123", typed: false }]);
+  assert.deepEqual(sent.filter((m) => m.type === "identity:rememberToken"), [{ type: "identity:rememberToken", token: "abc123", typed: false }]);
 });
 
 test("the relay always passes a typed login, even the same token again", async () => {
@@ -83,7 +84,7 @@ test("the relay always passes a typed login, even the same token again", async (
   deliverMessage(win, { data: { channel: "bonkverse:remember", token: "abc", typed: false } });
   deliverMessage(win, { data: { channel: "bonkverse:remember", token: "abc", typed: true } });
   await flush();
-  assert.deepEqual(sent.map((m) => m.typed), [false, true]);
+  assert.deepEqual(sent.filter((m) => m.type === "identity:rememberToken").map((m) => m.typed), [false, true]);
 });
 
 test("a bonk.io login is announced with the name, never the token", () => {
@@ -94,4 +95,31 @@ test("a bonk.io login is announced with the name, never the token", () => {
   request(AUTO, "rememberToken=secret-token", { r: "success", username: "Alice" });
   assert.deepEqual(seen, [["bonkLogin", { name: "Alice", remembered: false }], ["bonkLogin", { name: "Alice", remembered: true }]]);
   assert.ok(!JSON.stringify(seen).includes("secret-token"));
+});
+
+
+test("who's logged in on bonk.io: nobody at start, the name after a login, nobody after logout", () => {
+  const { sessions, request } = frame();
+  request(LEGACY, "username=Alice&password=x", { r: "success", username: "Alice" });
+  request("https://bonk2.io/scripts/login_clearauto.php", "rememberToken=x", { r: "success" });
+  assert.deepEqual(sessions.map((p) => p.data), [
+    { channel: "bonkverse:bonk-session", name: null, loading: true },
+    { channel: "bonkverse:bonk-session", name: "Alice", loading: false },
+    { channel: "bonkverse:bonk-session", name: null, loading: false },
+  ]);
+});
+
+test("the relay passes who's logged in to the background, never a token", async () => {
+  const win = makePage("game");
+  const sent = [];
+  win.chrome = { runtime: { id: "abc", sendMessage: async (m) => { sent.push(plain(m)); } } };
+  load(win, "core/remember-relay.js");
+  deliverMessage(win, { data: { channel: "bonkverse:bonk-session", name: "Alice", loading: false } });
+  deliverMessage(win, { data: { channel: "bonkverse:bonk-session", name: null, loading: false } });
+  await flush();
+  assert.deepEqual(sent, [
+    { type: "identity:bonkAccount", name: null, loading: true },
+    { type: "identity:bonkAccount", name: "Alice", loading: false },
+    { type: "identity:bonkAccount", name: null, loading: false },
+  ]);
 });

@@ -102,7 +102,9 @@
     timer = null;
     if (!loggedInAs || notNow || !enabled()) return hide();
     const state = await window.bonkverse?.identity?.get?.();
-    if (!state || state.signedIn || state.signedOut || !state.connectUrl) return hide();
+    // Only for an account that's logged in on bonk.io and not linked here.
+    if (!state || !state.bonkAccount || state.signedIn || state.signedOut || !state.connectUrl) return hide();
+    loggedInAs = state.bonkAccount;
     show(state);
   }
 
@@ -111,8 +113,15 @@
     clearTimeout(timer);
     timer = setTimeout(check, WAIT_MS);
   });
+  // Logged out, linked, or switched to another account: look again.
   window.bonkverse?.identity?.onChange?.((state) => {
-    if (state && (state.signedIn || state.signedOut)) hide();
+    if (!state || !state.bonkAccount || state.signedIn || state.signedOut) return hide();
+    if (loggedInAs && state.bonkAccount !== loggedInAs) {
+      hide();
+      loggedInAs = state.bonkAccount;
+      clearTimeout(timer);
+      timer = setTimeout(check, WAIT_MS);
+    }
   });
   window.bonkverse?.settings?.onChange?.((key) => {
     if (key === 'signinReminder' && !enabled()) hide();

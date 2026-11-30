@@ -19,8 +19,20 @@
   if (window.__bonkverseRememberTap) return;
   window.__bonkverseRememberTap = true;
 
-  const SCRIPT = /\/scripts\/(login_legacy|register_legacy|login_auto)\.php(\?|$)/;
+  const SCRIPT = /\/scripts\/(login_legacy|register_legacy|login_auto|login_clearauto)\.php(\?|$)/;
   const CHANNEL = 'bonkverse:remember';
+  const SESSION = 'bonkverse:bonk-session';
+
+  // Who's logged in on bonk.io: nobody when the page starts, a name after
+  // a login, nobody after bonk's logout (login_clearauto.php).
+  function session(name, loading) {
+    try {
+      window.postMessage({ channel: SESSION, name: name || null, loading: Boolean(loading) }, location.origin);
+    } catch (_) {
+      /* no page to tell (tests) */
+    }
+  }
+  session(null, true);
 
   // `typed`: from a password the player just typed (login_legacy /
   // register_legacy), not bonk's automatic login. After a Sign out, only a
@@ -64,7 +76,9 @@
 
   XHR.send = function (body) {
     const script = this.__bvRemember;
-    if (script) {
+    if (script === 'login_clearauto') {
+      session(null, false);
+    } else if (script) {
       const sent = script === 'login_auto' ? field(body, 'rememberToken') : null;
       this.addEventListener('load', () => {
         let answer;
@@ -74,9 +88,10 @@
           return;
         }
         if (!answer || answer.r !== 'success') return;
+        const name = typeof answer.username === 'string' ? answer.username.slice(0, 40) : '';
+        if (name) session(name, false);
         // Logged in on bonk.io (never the token): the sign-in card's cue.
         try {
-          const name = typeof answer.username === 'string' ? answer.username.slice(0, 40) : '';
           window.bonkverse?.emit?.('bonkLogin', { name, remembered: Boolean(sent || answer.rememberToken) });
         } catch (_) {
           /* no bonkverse here (tests) */

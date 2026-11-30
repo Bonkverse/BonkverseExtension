@@ -7,7 +7,8 @@ const ME = { account: "Alice", main: "Alice", group: ["Alice", "AliceAlt"], conn
 /** A fake site: answers are queued per path; every call is recorded. */
 function setup(answers = {}, opts = {}) {
   const calls = [];
-  const data = {};
+  // Logged in on bonk.io as Alice unless a test says otherwise.
+  const data = { [STORE_KEY]: { bonk: "bonk" in opts ? opts.bonk : "Alice" } };
   let clock = opts.now || 1_000_000;
   const storage = {
     async get(k) { return k in data ? { [k]: structuredClone(data[k]) } : {}; },
@@ -60,16 +61,43 @@ test("the install id stays the same across calls", async () => {
   assert.equal(calls[0].body.install_id, calls[1].body.install_id);
 });
 
-test("switching back to an account it has a key for needs no call", async () => {
+test("it follows whoever is logged in on bonk.io", async () => {
   const bob = { ...ME, account: "Bob", main: "Bob", group: ["Bob"] };
   const { id, calls } = setup({ "session/": [ok({ key: "k1", ...ME }, 201), ok({ key: "k2", ...bob }, 201)] });
   await id.onRememberToken("tok-alice");
+  await id.setBonkAccount("Bob");
   await id.onRememberToken("tok-bob");
 
-  const s = await id.onRememberToken("tok-alice");
-
-  assert.equal(s.account, "Alice");
+  // Back to Alice: her link is still here, no call.
+  let s = await id.setBonkAccount("alice");
+  assert.deepEqual([s.signedIn, s.account, s.bonkAccount], [true, "Alice", "alice"]);
   assert.equal(calls.length, 2);
+
+  // Logged out: nobody, but both links stay on this browser.
+  s = await id.setBonkAccount(null);
+  assert.deepEqual([s.signedIn, s.bonkAccount, s.account], [false, null, null]);
+  assert.deepEqual(s.linkedHere.sort(), ["Alice", "Bob"]);
+
+  // An account never linked here: playing as it, not signed in.
+  s = await id.setBonkAccount("Carol");
+  assert.deepEqual([s.signedIn, s.bonkAccount, s.account], [false, "Carol", "Carol"]);
+});
+
+test("nothing acts for an account that isn't logged in", async () => {
+  const { id, calls } = setup({ "session/": [ok({ key: "k1", ...ME }, 201)], "wear/": [ok({})] });
+  await id.onRememberToken("tok-alice");
+  await id.setBonkAccount(null);
+  assert.deepEqual(await id.wear(7), { ok: false, error: "unauthorized" });
+  assert.equal(calls.filter((c) => c.path === "wear/").length, 0);
+});
+
+test("a bonk.io tab loading or closing only clears what it said itself", async () => {
+  const { id } = setup({ "session/": [ok({ key: "k1", ...ME }, 201)] });
+  await id.setBonkAccount("Alice", { tabId: 1 });
+  await id.onRememberToken("tok-alice");
+  assert.equal((await id.setBonkAccount(null, { tabId: 2, loading: true })).signedIn, true, "another tab loading");
+  assert.equal((await id.tabClosed(2)).signedIn, true, "another tab closing");
+  assert.equal((await id.tabClosed(1)).signedIn, false, "the logged-in tab closing");
 });
 
 test("bonk.io busy: waits retry_after before trying again", async () => {

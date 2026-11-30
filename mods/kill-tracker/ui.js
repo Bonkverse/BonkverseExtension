@@ -261,16 +261,17 @@
   let lastAccount;
   function accountRow(a) {
     if (a === undefined) return `<div class="kt-switch"><span class="kt-switch-text"><span class="kt-switch-help">Checking…</span></span></div>`;
-    if (a && a.signedIn) {
-      return `<div class="kt-switch"><span class="kt-switch-text"><span class="kt-switch-label">Signed in as ${esc(a.account)}</span><span class="kt-switch-help">Bonkverse knows it’s you. Sign out from the extension’s button in your browser.</span></span></div>`;
-    }
-    const help = !a
-      ? 'Reload bonk.io if this stays.'
-      : a.signedOut
-        ? 'You signed out. Log in on bonk.io again, or connect on bonkverse.io, to sign back in.'
-        : 'Link your bonk.io account so Bonkverse knows it’s you (soon: your stats saved to your profile). Log in with “Remember me”, or connect on bonkverse.io.';
-    const button = a && a.connectUrl ? `<button type="button" class="kt-btn" id="ktConnect">Connect</button>` : '';
-    return `<div class="kt-switch"><span class="kt-switch-text"><span class="kt-switch-label">Not signed in</span><span class="kt-switch-help">${esc(help)}</span></span>${button}</div>`;
+    const row = (label, help, button = '') =>
+      `<div class="kt-switch"><span class="kt-switch-text"><span class="kt-switch-label">${label}</span><span class="kt-switch-help">${esc(help)}</span></span>${button}</div>`;
+    if (!a) return row('Not available', 'Reload bonk.io if this stays.');
+    if (a.signedIn) return row(`Signed in as ${esc(a.account)}`, 'Linked to Bonkverse. It follows whoever is logged in on bonk.io.');
+    // Follows bonk.io (owner, 2026-11-29): nobody logged in, or not linked yet.
+    if (!a.bonkAccount) return row('Not logged in on bonk.io', 'Log in on bonk.io (not as a guest) and Bonkverse knows it’s you.');
+    const link = a.connectUrl ? `<button type="button" class="kt-btn" id="ktConnect">Link</button>` : '';
+    const help = a.signedOut
+      ? 'This browser was unlinked. Log in on bonk.io again, or link on bonkverse.io.'
+      : 'Not linked to Bonkverse yet (soon: your stats saved to your profile). Log in with “Remember me”, or link on bonkverse.io.';
+    return row(`Playing as ${esc(a.bonkAccount)}`, help, link);
   }
   async function fillAccount(known) {
     const a = known !== undefined ? known : window.bonkverse?.identity ? await window.bonkverse.identity.get() : null;

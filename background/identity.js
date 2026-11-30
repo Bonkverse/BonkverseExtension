@@ -35,8 +35,10 @@
   function blank() {
     return {
       installId: null,
-      current: null, // account name the extension is using
-      keys: {}, // account → { key, source, tokenHash, me, at }
+      current: null, // the last account a key was made for (not who's playing: see bonk)
+      keys: {}, // account → { key, source, tokenHash, me, at }; kept while logged out
+      bonk: null, // who's logged in on bonk.io now (null: logged out, a guest, or no bonk.io open)
+      bonkTab: null, // the tab that said so
       signedOut: false,
       refusedTokenHash: null,
       retryAt: 0,
@@ -112,13 +114,37 @@
       s.retryAt = now() + (r.error === 'not_found' ? OFF_RETRY_MS : (r.retryAfter ? r.retryAfter * 1000 : RETRY_MS));
     }
 
-    /** What the popup and pages may see: never a key or a token. */
+    // bonk.io names are unique ignoring capitals.
+    const fold = (name) => String(name || '').toLowerCase();
+
+    /** This browser's key for a bonk.io account, if it was linked here. */
+    function linkedFor(s, name) {
+      if (!name) return null;
+      return Object.values(s.keys).find((k) => fold(k.me.account) === fold(name)) || null;
+    }
+
+    /**
+     * The key in use: the one for whoever is logged in on bonk.io now. None
+     * while logged out or a guest, so nothing acts for an account that
+     * isn't the one playing (owner, 2026-11-29); its link stays, inactive.
+     */
+    function active(s) {
+      return linkedFor(s, s.bonk);
+    }
+
+    /**
+     * What the popup and pages may see: never a key or a token.
+     * bonkAccount: who's logged in on bonk.io (null: nobody). signedIn:
+     * that account is linked to Bonkverse on this browser.
+     */
     function publicState(s) {
-      const entry = s.current ? s.keys[s.current] : null;
+      const entry = active(s);
       const me = entry ? entry.me : null;
       return {
+        bonkAccount: s.bonk,
         signedIn: Boolean(entry),
-        account: me ? me.account : null,
+        account: me ? me.account : s.bonk,
+        linkedHere: Object.values(s.keys).map((k) => k.me.account),
         main: me ? me.main : null,
         group: me ? me.group : [],
         connectedForWear: me ? Boolean(me.connected_for_wear) : false,
@@ -149,15 +175,8 @@
           if (typeof token !== 'string' || !token) return publicState(s);
           if (s.signedOut && !typed) return publicState(s);
           const hash = await digest(token);
-          const known = Object.values(s.keys).find((k) => k.tokenHash === hash);
-          if (known) {
-            // A token we already have a key for: that account, no call.
-            if (s.current !== known.me.account) {
-              s.current = known.me.account;
-              await save(s);
-            }
-            return publicState(s);
-          }
+          // A token we already have a key for: nothing to do.
+          if (Object.values(s.keys).some((k) => k.tokenHash === hash)) return publicState(s);
           if (hash === s.refusedTokenHash) return publicState(s);
           if (now() < s.retryAt && !(typed && s.error === 'not_found')) return publicState(s);
           const body = { remember_token: token, install_id: s.installId };
@@ -199,7 +218,10 @@
         });
       },
 
-      /** The popup's Sign out: every key ends, and nothing signs back in by itself. */
+      /**
+       * The popup's "Unlink this browser": every key here ends, and nothing
+       * links again by itself (a typed bonk.io login or Connect does).
+       */
       signOut() {
         return serial(async () => {
           const s = await load();
@@ -214,19 +236,22 @@
         });
       },
 
-      /** Ask the site again who the current key is (the popup opening). */
-      refresh() {
+      /**
+       * Who's logged in on bonk.io, from the game frame (core/remember-tap.js):
+       * a name after a login, null after a logout, `loading` when a bonk.io
+       * page starts (nobody until it logs in). The last tab to say wins;
+       * a tab that loads or closes only clears what it said itself.
+       */
+      setBonkAccount(name, { tabId = null, loading = false } = {}) {
         return serial(async () => {
           const s = await load();
-          const entry = s.current ? s.keys[s.current] : null;
-          if (!entry) return publicState(s);
-          const r = await call('GET', 'me/', { key: entry.key });
-          if (r.ok) {
-            entry.me = r.data;
-          } else if (r.status === 401) {
-            // Signed out in Settings, or unused for 90 days.
-            delete s.keys[s.current];
-            s.current = Object.keys(s.keys)[0] || null;
+          const mine = s.bonkTab == null || s.bonkTab === tabId;
+          if (typeof name === 'string' && name) {
+            s.bonk = name.slice(0, 40);
+            s.bonkTab = tabId;
+          } else if (mine || !loading) {
+            s.bonk = null;
+            s.bonkTab = null;
           } else {
             return publicState(s);
           }
@@ -235,10 +260,42 @@
         });
       },
 
-      /** Wear a Bonkverse skin on the current account (the site's Wear). */
+      /** A bonk.io tab closed: if it was the one logged in, nobody is now. */
+      tabClosed(tabId) {
+        return serial(async () => {
+          const s = await load();
+          if (s.bonkTab == null || s.bonkTab !== tabId) return publicState(s);
+          s.bonk = null;
+          s.bonkTab = null;
+          await save(s);
+          return publicState(s);
+        });
+      },
+
+      /** Ask the site again who the key in use is (the popup opening). */
+      refresh() {
+        return serial(async () => {
+          const s = await load();
+          const entry = active(s);
+          if (!entry) return publicState(s);
+          const r = await call('GET', 'me/', { key: entry.key });
+          if (r.ok) {
+            entry.me = r.data;
+          } else if (r.status === 401) {
+            // Signed out in Settings, or unused for 90 days.
+            delete s.keys[entry.me.account];
+          } else {
+            return publicState(s);
+          }
+          await save(s);
+          return publicState(s);
+        });
+      },
+
+      /** Wear a Bonkverse skin on the account playing now (the site's Wear). */
       async wear(skinId, slot) {
         const s = await load();
-        const entry = s.current ? s.keys[s.current] : null;
+        const entry = active(s);
         if (!entry) return { ok: false, error: 'unauthorized' };
         const body = { skin_id: skinId };
         if (slot != null) body.slot = slot;

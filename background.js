@@ -86,6 +86,11 @@ if (typeof importScripts === 'function' && !globalThis.BonkverseIdentity) {
       from: ['bonk', 'bonkGame'],
       run: (m, who) => identity.onRememberToken(m.token, { typed: who.kind === 'bonkGame' && m.typed === true }),
     },
+    // Who's logged in on bonk.io: only the game frame sees bonk's logins.
+    'identity:bonkAccount': {
+      from: ['bonkGame'],
+      run: (m, who, sender) => identity.setBonkAccount(m.name, { tabId: sender.tab ? sender.tab.id : null, loading: m.loading === true }),
+    },
     'identity:connect': { from: ['connect'], run: (m) => identity.connect(m.code) },
     'identity:get': { from: ['extension', 'bonk'], run: () => identity.state() },
     'identity:refresh': { from: ['extension'], run: () => identity.refresh() },
@@ -99,10 +104,13 @@ if (typeof importScripts === 'function' && !globalThis.BonkverseIdentity) {
     const who = handler && from(sender);
     if (!handler || !who || !handler.from.includes(who.kind)) return false;
     ready
-      .then(() => handler.run(message, who))
+      .then(() => handler.run(message, who, sender))
       .then(sendResponse, (err) => sendResponse({ ok: false, error: String((err && err.message) || err) }));
     return true; // answers later
   });
+
+  // A closed bonk.io tab can't still be logged in.
+  ext.tabs?.onRemoved?.addListener((tabId) => identity.tabClosed(tabId));
 
   ext.runtime.onInstalled.addListener(() => console.log('Bonkverse installed'));
 })();
