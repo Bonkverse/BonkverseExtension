@@ -151,7 +151,9 @@
         source: entry ? entry.source : null,
         signedOut: s.signedOut,
         error: s.error,
-        connectUrl: apiBase + '/extension/connect/',
+        // Link the account playing on bonk.io, which may not be the one
+        // active on bonkverse.io (bonkverse: ?account=, its account menu).
+        connectUrl: apiBase + '/extension/connect/' + (s.bonk ? `?account=${encodeURIComponent(s.bonk)}` : ''),
       };
     }
 
