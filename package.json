@@ -1,6 +1,6 @@
 {
   "name": "bonkverseextension",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Bonkverse browser extension for bonk.io (Chrome and Firefox, MV3).",
   "scripts": {
     "build": "node build.js all",

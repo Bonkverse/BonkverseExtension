@@ -5,7 +5,7 @@ The Bonkverse browser extension for [bonk.io](https://bonk.io): a kill tracker a
 ## Develop
 
 1. `npm test` runs the unit tests (Node 18+, no dependencies).
-2. Load the repo root as an unpacked extension (Chrome 111+ / Firefox 128+):
+2. Load the repo root as an unpacked extension (Chrome 111+ / Firefox 140+):
    - **Chrome:** `chrome://extensions` → Developer mode → Load unpacked → pick this folder.
    - **Firefox:** run `npm run build:dev`, then `about:debugging` → This Firefox → Load Temporary Add-on → `dist/firefox/manifest.json`.
 3. Open bonk.io. Press **Tab** for the Bonkverse panel.
@@ -22,6 +22,8 @@ Once a day the extension asks `GET /api/ext/v1/version/` for the newest publishe
 npm run build          # dist/chrome and dist/firefox (release)
 npm run build:dev      # same, with dev-only mods
 ```
+
+Store text, privacy answers and the release checklist are in [`store/LISTING.md`](store/LISTING.md).
 
 `manifest.json` is the only place the version lives; `build.js` copies it into each build and applies the browser differences (Firefox background scripts and add-on id, `moz-extension://` font URLs). Release builds drop the "(dev)" suffix and the Tournament prototype.
 

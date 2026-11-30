@@ -82,7 +82,7 @@ test("only permissions in use are declared", () => {
 });
 
 test("firefox needs 128+ for MAIN-world content scripts", () => {
-  assert.equal(buildManifest(source, "firefox").browser_specific_settings.gecko.strict_min_version, "128.0");
+  assert.equal(buildManifest(source, "firefox").browser_specific_settings.gecko.strict_min_version, "140.0");
 });
 
 test("buildManifest does not mutate its input", () => {
@@ -109,4 +109,10 @@ test("the connect bridge runs only on the connect page, the watcher only on bonk
   assert.ok(watcher.exclude_matches.some((u) => u.includes("gameframe")));
   assert.equal(watcher.world, undefined);
   assert.ok(!watcher.all_frames);
+});
+
+test("firefox build declares the data it sends (Firefox's built-in consent)", () => {
+  const gecko = buildManifest(source, "firefox").browser_specific_settings.gecko;
+  assert.deepEqual(gecko.data_collection_permissions, { required: ["authenticationInfo"] });
+  assert.equal(buildManifest(source, "chrome").browser_specific_settings, undefined);
 });
