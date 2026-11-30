@@ -227,7 +227,7 @@
           }
           if (!d || d.channel !== 'bonkverse:identity-reply') return;
           const done = self._pending.get(d.id);
-            if (!done) return;
+          if (!done) return;
           self._pending.delete(d.id);
           done(d.ok ? d.value : null);
         });
@@ -239,6 +239,10 @@
         return () => this._watchers.delete(fn);
       },
       get() {
+        return this._ask('get');
+      },
+      /** Asks core/identity-watcher.js; `op` is one it allows ('get', 'updates', 'updateNow'). */
+      _ask(op) {
         const self = this;
         self._listen();
         return new Promise((resolve) => {
@@ -251,8 +255,21 @@
             clearTimeout(timer);
             resolve(value);
           });
-          window.postMessage({ channel: 'bonkverse:identity', id, op: 'get' }, location.origin);
+          window.postMessage({ channel: 'bonkverse:identity', id, op }, location.origin);
         });
+      },
+    },
+
+    // ── Is there a newer extension? (main page) ────────────────────────────
+    // { current, latest, outdated, canUpdateNow, storeUrl } from the
+    // background (background/updates.js), or null. updateNow() asks the
+    // browser to update (Chrome); { ok: false, storeUrl } when it can't.
+    updates: {
+      get() {
+        return bonkverse.identity._ask('updates');
+      },
+      updateNow() {
+        return bonkverse.identity._ask('updateNow');
       },
     },
 

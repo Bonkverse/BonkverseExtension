@@ -76,7 +76,32 @@
     if (state.error && ERRORS[state.error]) box.append(el('p', { className: 'note', textContent: ERRORS[state.error] }));
   }
 
+  // A newer Bonkverse? One line and the way to get it.
+  async function renderUpdate() {
+    const u = await ask('updates:get');
+    const card = document.getElementById('update');
+    if (!u || !u.outdated) return;
+    card.replaceChildren(el('p', { className: 'status', textContent: `Version ${u.latest} is out` }), el('p', { className: 'muted', textContent: `You have ${u.current}.` }));
+    if (u.canUpdateNow || u.storeUrl) {
+      const go = el('button', { type: 'button', className: 'btn btn--primary', textContent: u.canUpdateNow ? 'Update now' : 'Get the update' });
+      go.addEventListener('click', async () => {
+        if (!u.canUpdateNow) {
+          ext.tabs.create({ url: u.storeUrl });
+          return window.close();
+        }
+        go.disabled = true;
+        const r = await ask('updates:updateNow');
+        if (r && r.ok) go.textContent = 'Updating…';
+        else if (r && r.storeUrl) ext.tabs.create({ url: r.storeUrl });
+        else go.textContent = 'Your browser will update it soon';
+      });
+      card.append(go);
+    }
+    card.hidden = false;
+  }
+
   (async () => {
+    renderUpdate();
     render(await ask('identity:get'));
     // Then check with the site, in case the key was signed out in Settings.
     render(await ask('identity:refresh'));

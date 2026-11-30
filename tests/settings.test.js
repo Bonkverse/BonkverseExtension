@@ -13,7 +13,7 @@ test("new players start quiet: only kill messages (and the ways to open the pane
   const { S } = fresh();
   const on = S.DEFINITIONS.filter((d) => d.type !== "choice" && S.get(d.key)).map((d) => d.key);
   assert.equal(S.get("theme"), "bonkverse");
-  assert.deepEqual(on, ["killFeed", "topBarButton", "tabKey"]);
+  assert.deepEqual(on, ["killFeed", "updateReminder", "topBarButton", "tabKey"]);
 });
 
 test("a switch that needs another is off until that one is on", () => {

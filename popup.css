@@ -28,13 +28,15 @@ h1 {
   font-weight: 700;
 }
 
-#account {
+#account,
+#update {
   background: #22313f;
   border-radius: 10px;
   padding: 12px;
 }
 
-#account p {
+#account p,
+#update p {
   margin: 0 0 8px;
   line-height: 1.35;
 }
@@ -119,4 +121,9 @@ kbd {
 
 [hidden] {
   display: none !important;
+}
+
+#update {
+  margin-top: 10px;
+  border: 1px solid #e5bf68;
 }

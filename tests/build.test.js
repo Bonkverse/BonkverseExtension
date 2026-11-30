@@ -52,6 +52,7 @@ test("every file the manifest references exists", () => {
     ...source.content_scripts.flatMap((c) => c.css || []),
     source.background.service_worker,
     "background/identity.js",
+    "background/updates.js",
     source.action.default_popup,
     ...source.declarative_net_request.rule_resources.map((r) => r.path),
   ];
@@ -69,7 +70,7 @@ test("the alpha2s.js redirect points at a web-accessible runner", () => {
 
 test("firefox build uses background scripts and a gecko id", () => {
   const m = buildManifest(source, "firefox");
-  assert.deepEqual(m.background, { scripts: ["background/identity.js", "background.js"] });
+  assert.deepEqual(m.background, { scripts: ["background/identity.js", "background/updates.js", "background.js"] });
   assert.equal(m.browser_specific_settings.gecko.id, "bonkverse@bonkverse.io");
 });
 

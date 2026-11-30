@@ -49,6 +49,15 @@ test("the page can ask who is signed in, and gets no key", async () => {
   assert.deepEqual(posted, [{ data: { channel: "bonkverse:identity-reply", id: "q1", ok: true, value: state }, targetOrigin: "https://bonk.io" }]);
 });
 
+test("the page can ask whether there's an update", async () => {
+  const { win, sent, posted } = page({ answer: async (m) => (m.type === "updates:get" ? { outdated: true } : undefined) });
+  load(win, "core/identity-watcher.js");
+  deliverMessage(win, { data: { channel: "bonkverse:identity", id: "u1", op: "updates" } });
+  await flush();
+  assert.deepEqual(sent.at(-1), { type: "updates:get" });
+  assert.deepEqual(posted.at(-1).data, { channel: "bonkverse:identity-reply", id: "u1", ok: true, value: { outdated: true } });
+});
+
 test("the page can't ask for anything else, or from another origin", async () => {
   const { win, sent } = page();
   load(win, "core/identity-watcher.js");
