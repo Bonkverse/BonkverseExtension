@@ -11,10 +11,12 @@
  *
  * 2. Answers the page's `bonkverse:identity` requests with who the
  *    extension is signed in as (bonkverse.identity in core/bonkverse-core.js,
- *    for the in-game panel). Read only: signing out is in the popup.
+ *    for the in-game panel), and tells the page when that changes. Read
+ *    only: signing out is in the popup.
  *
  *   request  { channel: 'bonkverse:identity', id, op: 'get' }
  *   reply    { channel: 'bonkverse:identity-reply', id, ok, value? }
+ *   change   { channel: 'bonkverse:identity-changed', value }
  *
  * The main source is bonk's own login traffic in the game frame
  * (core/remember-tap.js: login_legacy.php's answer, login_auto.php's
@@ -68,17 +70,32 @@
     if (!document.hidden) check();
   });
 
+  async function current() {
+    try {
+      return await api.runtime.sendMessage({ type: 'identity:get' });
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  // The background keeps its state in extension storage: a change there
+  // (signed in, signed out) is worth telling the page about.
+  try {
+    api.storage.onChanged.addListener(async (changes, area) => {
+      if (area !== 'local' || !changes.identity) return;
+      const value = await current();
+      if (value) window.postMessage({ channel: 'bonkverse:identity-changed', value }, location.origin);
+    });
+  } catch (_) {
+    /* no storage events here (tests) */
+  }
+
   window.addEventListener('message', async (e) => {
     // Same origin only (see storage-bridge.js for why not e.source).
     if (e.origin !== location.origin) return;
     const d = e.data;
     if (!d || d.channel !== 'bonkverse:identity' || typeof d.id !== 'string' || d.op !== 'get') return;
-    let value;
-    try {
-      value = await api.runtime.sendMessage({ type: 'identity:get' });
-    } catch (_) {
-      value = undefined;
-    }
+    const value = await current();
     window.postMessage({ channel: 'bonkverse:identity-reply', id: d.id, ok: Boolean(value), value }, location.origin);
   });
 })();

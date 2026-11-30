@@ -272,8 +272,8 @@
     const button = a && a.connectUrl ? `<button type="button" class="kt-btn" id="ktConnect">Connect</button>` : '';
     return `<div class="kt-switch"><span class="kt-switch-text"><span class="kt-switch-label">Not signed in</span><span class="kt-switch-help">${esc(help)}</span></span>${button}</div>`;
   }
-  async function fillAccount() {
-    const a = window.bonkverse?.identity ? await window.bonkverse.identity.get() : null;
+  async function fillAccount(known) {
+    const a = known !== undefined ? known : window.bonkverse?.identity ? await window.bonkverse.identity.get() : null;
     lastAccount = a;
     const box = document.getElementById('ktAccount');
     if (!box) return;
@@ -282,6 +282,8 @@
       window.open(a.connectUrl, '_blank', 'noopener');
     });
   }
+  // Signed in or out while the panel is open: the row follows.
+  window.bonkverse?.identity?.onChange?.((a) => fillAccount(a));
 
   // ── Live tab ──────────────────────────────────────────────────────────────
   // ── Game tab: what a player needs at a glance ─────────────────────────────

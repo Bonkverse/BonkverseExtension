@@ -40,8 +40,20 @@
     if (state.signedIn) {
       const name = el('strong', { textContent: state.account });
       box.append(el('p', { className: 'status' }, 'Signed in as ', name));
+      // The rest of the group, as a count first (a group can be long).
       const others = (state.group || []).filter((n) => n !== state.account);
-      if (others.length) box.append(el('p', { className: 'muted', textContent: 'Also: ' + others.join(', ') }));
+      if (others.length) {
+        const list = el('p', { className: 'muted', textContent: others.join(', '), hidden: true });
+        const more = el('button', {
+          type: 'button',
+          className: 'link',
+          textContent: `+ ${others.length} other account${others.length === 1 ? '' : 's'} in your group`,
+        });
+        more.addEventListener('click', () => {
+          list.hidden = !list.hidden;
+        });
+        box.append(el('p', { className: 'muted' }, more), list);
+      }
       const out = el('button', { type: 'button', className: 'btn', textContent: 'Sign out' });
       out.addEventListener('click', async () => {
         out.disabled = true;

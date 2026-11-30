@@ -206,21 +206,41 @@
     // null when the extension can't say (tests, a reloaded extension).
     identity: {
       _pending: new Map(),
+      _watchers: new Set(),
       _listening: false,
+      _listen() {
+        const self = this;
+        if (self._listening) return;
+        self._listening = true;
+        window.addEventListener('message', (e) => {
+          if (e.origin !== location.origin) return;
+          const d = e.data;
+          if (d && d.channel === 'bonkverse:identity-changed') {
+            for (const fn of self._watchers) {
+              try {
+                fn(d.value);
+              } catch (err) {
+                console.error('[Bonkverse] identity watcher:', err);
+              }
+            }
+            return;
+          }
+          if (!d || d.channel !== 'bonkverse:identity-reply') return;
+          const done = self._pending.get(d.id);
+            if (!done) return;
+          self._pending.delete(d.id);
+          done(d.ok ? d.value : null);
+        });
+      },
+      /** Called with the new state when the extension signs in or out. Returns an unsubscribe. */
+      onChange(fn) {
+        this._listen();
+        this._watchers.add(fn);
+        return () => this._watchers.delete(fn);
+      },
       get() {
         const self = this;
-        if (!self._listening) {
-          self._listening = true;
-          window.addEventListener('message', (e) => {
-            if (e.origin !== location.origin) return;
-            const d = e.data;
-            if (!d || d.channel !== 'bonkverse:identity-reply') return;
-            const done = self._pending.get(d.id);
-            if (!done) return;
-            self._pending.delete(d.id);
-            done(d.ok ? d.value : null);
-          });
-        }
+        self._listen();
         return new Promise((resolve) => {
           const id = 'bvi' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
           const timer = setTimeout(() => {
