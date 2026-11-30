@@ -2,18 +2,24 @@
  * Bonkverse — background/identity.js  (background only)
  *
  * Who the extension is signed in as on Bonkverse (RFC-0007 phase 3, site
- * ADR 0029). Two ways in:
+ * ADR 0029 and its 2026-11-30 amendment). Ways in, in order:
  *
- *   - Automatic: bonk.io's remember-me token (read on bonk.io by
- *     core/identity-watcher.js) is sent to POST /api/ext/v1/session/; the
- *     site checks it with bonk.io and answers with a key for that account.
- *   - Connect: the player presses Connect on bonkverse.io/extension/connect/;
- *     that page hands core/connect-bridge.js a one-time code, which goes to
- *     POST /api/ext/v1/connect/ for a key.
+ *   1. Any bonk.io login: the tokens bonk.io gives (core/remember-tap.js in
+ *      the game frame; core/identity-watcher.js for a remember-me token kept
+ *      from an earlier visit). Without a key: POST /api/ext/v1/session/ with
+ *      the remember-me token, else the session token; the site checks it
+ *      with bonk.io and answers with a key. With a key: every newer token
+ *      goes to POST token/, so Bonkverse holds the freshest for Wear.
+ *   2. Alts follow a linked main: playing an account in the group of a main
+ *      linked here, POST alt/ with the main's key gives a key for it.
+ *   3. Signed in on bonkverse.io in this browser: link() asks
+ *      POST /extension/connect/code/ with the site's cookie (a background
+ *      request, no tab) and redeems the code; else the connect page opens
+ *      and hands core/connect-bridge.js a code for POST connect/.
  *
- * Keys (`bvx_…`) and remember-me tokens live only here, in extension
- * storage under STORE_KEY, never in a page: state() is what pages and the
- * popup see. Signing out tells the site, forgets every key, and stops the
+ * Keys (`bvx_…`) and bonk.io tokens live only here, in extension storage
+ * under STORE_KEY, never in a page: state() is what pages and the popup
+ * see. Signing out tells the site, forgets every key, and stops the
  * automatic sign-in until the player connects again (the site refuses it
  * too: `signed_out`).
  *
@@ -23,12 +29,21 @@
 (function (root) {
   const STORE_KEY = 'identity';
   const API_PATH = '/api/ext/v1/';
+  const CODE_PATH = '/extension/connect/code/';
   const DEFAULT_API_BASE = 'https://bonkverse.io';
   const RETRY_MS = 60 * 1000; // bonk.io or the site unreachable
   const OFF_RETRY_MS = 6 * 60 * 60 * 1000; // the site's extension sign-in is off (404)
 
   // A token bonk.io or the site refused: don't send the same one again.
-  const REFUSED = new Set(['remember_token_rejected', 'invalid_remember_token', 'protected_account', 'rejected']);
+  const REFUSED = new Set([
+    'remember_token_rejected',
+    'invalid_remember_token',
+    'session_token_rejected',
+    'invalid_session_token',
+    'wrong_account',
+    'protected_account',
+    'rejected',
+  ]);
   // Try again later: retry_after when the site gives one.
   const LATER = new Set(['paused', 'busy', 'rate_limited', 'unavailable']);
 
@@ -36,11 +51,12 @@
     return {
       installId: null,
       current: null, // the last account a key was made for (not who's playing: see bonk)
-      keys: {}, // account → { key, source, tokenHash, me, at }; kept while logged out
+      keys: {}, // account → { key, source, tokenHash, sessionHash, me, at }; kept while logged out
       bonk: null, // who's logged in on bonk.io now (null: logged out, a guest, or no bonk.io open)
       bonkTab: null, // the tab that said so
       signedOut: false,
       refusedTokenHash: null,
+      noAlt: {}, // folded name → true: the main's key can't link it (alt/ refused)
       retryAt: 0,
       error: null,
     };
@@ -101,9 +117,9 @@
       return { ok: false, status: res.status, error, retryAfter: retryAfter > 0 ? retryAfter : 0 };
     }
 
-    function remember(s, data, source, tokenHash) {
+    function remember_(s, data, source, tokenHash, sessionHash) {
       const { key, ...me } = data;
-      s.keys[me.account] = { key, source, tokenHash: tokenHash || null, me, at: now() };
+      s.keys[me.account] = { key, source, tokenHash: tokenHash || null, sessionHash: sessionHash || null, me, at: now() };
       s.current = me.account;
       s.error = null;
       s.retryAt = 0;
@@ -147,7 +163,9 @@
         linkedHere: Object.values(s.keys).map((k) => k.me.account),
         main: me ? me.main : null,
         group: me ? me.group : [],
-        connectedForWear: me ? Boolean(me.connected_for_wear) : false,
+        // "works" or "needs_password" (the site's one set of words); older
+        // sites only say connected_for_wear.
+        wear: me ? me.wear || (me.connected_for_wear ? 'works' : 'needs_password') : null,
         source: entry ? entry.source : null,
         signedOut: s.signedOut,
         error: s.error,
@@ -155,6 +173,114 @@
         // active on bonkverse.io (bonkverse: ?account=, its account menu).
         connectUrl: apiBase + '/extension/connect/' + (s.bonk ? `?account=${encodeURIComponent(s.bonk)}` : ''),
       };
+    }
+
+    /** No key for the account yet: session/ with the best token bonk.io gave. */
+    async function signIn(s, { remember, rememberHash, session, sessionHash, typed }) {
+      const hash = remember ? rememberHash : sessionHash;
+      if (hash === s.refusedTokenHash) return;
+      if (now() < s.retryAt && !(typed && s.error === 'not_found')) return;
+      const body = remember ? { remember_token: remember } : { session_token: session };
+      body.install_id = s.installId;
+      if (typed) body.typed = true;
+      const r = await call('POST', 'session/', { body });
+      if (r.ok) {
+        remember_(s, r.data, 'bonk_remember', rememberHash, sessionHash);
+        s.refusedTokenHash = null;
+        s.signedOut = false;
+      } else if (r.error === 'signed_out') {
+        s.signedOut = true;
+        s.error = null;
+      } else if (REFUSED.has(r.error) || r.error === 'invalid_install_id') {
+        s.refusedTokenHash = hash;
+        s.error = r.error;
+      } else {
+        waitFor(s, r);
+      }
+    }
+
+    /** A key already: hand Bonkverse what's newer (the freshest wins). */
+    async function sendNewer(s, entry, { remember, rememberHash, session, sessionHash }) {
+      const body = {};
+      if (session && sessionHash !== entry.sessionHash) body.session_token = session;
+      if (remember && rememberHash !== entry.tokenHash) body.remember_token = remember;
+      if (!Object.keys(body).length) return;
+      if (now() < s.retryAt) return;
+      const r = await call('POST', 'token/', { body, key: entry.key });
+      if (r.ok) {
+        const { kept, ...me } = r.data;
+        entry.me = me;
+      } else if (r.status === 401) {
+        // Signed out in Settings, or unused for 90 days: sign in afresh.
+        delete s.keys[entry.me.account];
+        await signIn(s, { remember, rememberHash, session, sessionHash, typed: false });
+        return;
+      } else if (!REFUSED.has(r.error)) {
+        waitFor(s, r);
+        return; // try these again later
+      }
+      // Kept, or refused for good: don't send the same ones again.
+      if (body.session_token) entry.sessionHash = sessionHash;
+      if (body.remember_token) entry.tokenHash = rememberHash;
+    }
+
+    /** The linked main whose group has `name`, if any. */
+    function mainFor(s, name) {
+      return Object.values(s.keys).find(
+        (k) => k.me.main && fold(k.me.main) === fold(k.me.account) && (k.me.group || []).some((n) => fold(n) === fold(name)),
+      ) || null;
+    }
+
+    /** Alts follow a linked main: a key for `name` from its main's key. */
+    async function followMain(s, name) {
+      if (!name || s.signedOut || linkedFor(s, name) || s.noAlt[fold(name)]) return false;
+      const main = mainFor(s, name);
+      if (!main) return false;
+      const r = await call('POST', 'alt/', { body: { account: name }, key: main.key });
+      if (r.ok) {
+        remember_(s, r.data, 'from_main', null, null);
+        return true;
+      }
+      if (r.status === 401) delete s.keys[main.me.account];
+      else if (['not_main', 'not_in_group', 'signed_out', 'invalid_install_id'].includes(r.error)) s.noAlt[fold(name)] = true;
+      return false;
+    }
+
+    /**
+     * Signed in on bonkverse.io in this browser? Ask with the site's cookie
+     * (the only request that sends it) and redeem the code. The header tells
+     * the site it's the extension (a web page can't send it cross-site).
+     */
+    async function codeFromSite(name) {
+      let res;
+      try {
+        res = await fetch(apiBase + CODE_PATH, {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Bonkverse-Extension': '1' },
+          body: JSON.stringify({ account: name || '' }),
+          credentials: 'include',
+          cache: 'no-store',
+        });
+      } catch (_) {
+        return null;
+      }
+      try {
+        const json = await res.json();
+        return json && json.ok && typeof json.code === 'string' ? json.code : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    async function redeem(s, code) {
+      const r = await call('POST', 'connect/', { body: { code, install_id: s.installId } });
+      if (!r.ok) return r;
+      remember_(s, r.data, 'site_connect', null, null);
+      // The player asked for this: the automatic sign-in may run again.
+      s.signedOut = false;
+      s.refusedTokenHash = null;
+      s.noAlt = {};
+      return r;
     }
 
     return {
@@ -167,38 +293,65 @@
       },
 
       /**
-       * bonk.io's remember-me token changed (or was seen again). `typed`:
-       * from a password the player just typed, which signs the extension
-       * back in after a Sign out; bonk's automatic login doesn't.
+       * bonk.io gave this browser sign-in tokens: `remember` (remember-me,
+       * when "Remember me" was ticked) and/or `session` (every login), for
+       * the account `name` (the login's answer says whose).
+       * `typed`: from a password the player just typed, which signs the
+       * extension back in after a Sign out; bonk's automatic login doesn't.
+       *
+       * No key for that account: sign in (session/) with the remember-me
+       * token if there is one, else the session token. A key: send what's
+       * new to token/, so Bonkverse keeps the freshest for Wear.
        */
-      onRememberToken(token, { typed = false } = {}) {
+      onBonkTokens({ remember = null, session = null, name = null, typed = false } = {}) {
         return serial(async () => {
           const s = await load();
-          if (typeof token !== 'string' || !token) return publicState(s);
+          remember = typeof remember === 'string' && remember ? remember : null;
+          session = typeof session === 'string' && session ? session : null;
+          if (!remember && !session) return publicState(s);
           if (s.signedOut && !typed) return publicState(s);
-          const hash = await digest(token);
-          // A token we already have a key for: nothing to do.
-          if (Object.values(s.keys).some((k) => k.tokenHash === hash)) return publicState(s);
-          if (hash === s.refusedTokenHash) return publicState(s);
-          if (now() < s.retryAt && !(typed && s.error === 'not_found')) return publicState(s);
-          const body = { remember_token: token, install_id: s.installId };
-          if (typed) body.typed = true;
-          const r = await call('POST', 'session/', { body });
-          if (r.ok) {
-            remember(s, r.data, 'bonk_remember', hash);
-            s.refusedTokenHash = null;
-            s.signedOut = false;
-          } else if (r.error === 'signed_out') {
-            s.signedOut = true;
-            s.error = null;
-          } else if (REFUSED.has(r.error) || r.error === 'invalid_install_id') {
-            s.refusedTokenHash = hash;
-            s.error = r.error;
+          const rememberHash = remember ? await digest(remember) : null;
+          const sessionHash = session ? await digest(session) : null;
+          // Without a name (a remember-me token found in bonk.io's storage)
+          // the account isn't known until the site asks bonk.io: only a key
+          // that token already made counts.
+          const entry = name
+            ? linkedFor(s, name)
+            : (remember && Object.values(s.keys).find((k) => k.tokenHash === rememberHash)) || null;
+          if (entry) {
+            await sendNewer(s, entry, { remember, rememberHash, session, sessionHash });
           } else {
-            waitFor(s, r);
+            await signIn(s, { remember, rememberHash, session, sessionHash, typed });
           }
           await save(s);
           return publicState(s);
+        });
+      },
+
+      /** The older message: a remember-me token alone (identity-watcher.js). */
+      onRememberToken(token, { typed = false } = {}) {
+        return this.onBonkTokens({ remember: token, typed });
+      },
+
+      /**
+       * The player asked to link the account playing on bonk.io (the popup's
+       * or the sign-in card's button). Without opening anything: its main's
+       * key, else bonkverse.io's own sign-in in this browser (a background
+       * request). { ok: false, connectUrl } when neither works: the caller
+       * opens the connect page.
+       */
+      link() {
+        return serial(async () => {
+          const s = await load();
+          const name = s.bonk;
+          let linked = Boolean(linkedFor(s, name)) || (await followMain(s, name));
+          if (!linked) {
+            const code = await codeFromSite(name);
+            linked = Boolean(code) && (await redeem(s, code)).ok;
+          }
+          await save(s);
+          const state = publicState(s);
+          return linked ? { ok: true, state } : { ok: false, state, connectUrl: state.connectUrl };
         });
       },
 
@@ -207,16 +360,12 @@
         return serial(async () => {
           const s = await load();
           if (typeof code !== 'string' || !code) return { ok: false, error: 'invalid_code', state: publicState(s) };
-          const r = await call('POST', 'connect/', { body: { code, install_id: s.installId } });
-          if (r.ok) {
-            remember(s, r.data, 'site_connect', null);
-            // The player asked for this: the automatic sign-in may run again.
-            s.signedOut = false;
-            s.refusedTokenHash = null;
+          const r2 = await redeem(s, code);
+          if (r2.ok) {
             await save(s);
             return { ok: true, state: publicState(s) };
           }
-          return { ok: false, error: r.error, state: publicState(s) };
+          return { ok: false, error: r2.error, state: publicState(s) };
         });
       },
 
@@ -251,6 +400,8 @@
           if (typeof name === 'string' && name) {
             s.bonk = name.slice(0, 40);
             s.bonkTab = tabId;
+            // An alt of a main linked here links by itself (owner, 2026-11-30).
+            await followMain(s, s.bonk);
           } else if (mine || !loading) {
             s.bonk = null;
             s.bonkTab = null;

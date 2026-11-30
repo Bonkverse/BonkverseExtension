@@ -7,8 +7,8 @@
  *
  *   - the player just logged in on bonk.io (not a guest): `bonkLogin`,
  *     from core/remember-tap.js in the game frame;
- *   - a few seconds later the extension still isn't signed in (a login
- *     with "Remember me" usually signs it in by itself in that time);
+ *   - a few seconds later the extension still isn't signed in (a bonk.io
+ *     login usually signs it in by itself in that time);
  *   - they didn't sign the extension out on purpose, and the
  *     "Sign-in reminder" setting is on.
  *
@@ -79,16 +79,22 @@
         <li><span class="bvsc-tag">Now</span> Bonkverse knows it’s you, here and on bonkverse.io.</li>
         <li><span class="bvsc-tag bvsc-tag--soon">Soon</span> Your kills, hit rate and wins saved to your Bonkverse profile and leaderboards.</li>
       </ul>
-      <p class="bvsc-hint">Easiest: next time you log in on bonk.io, tick <strong>“Remember me”</strong>. It links by itself.</p>
+      <p class="bvsc-hint">Easiest: log out and back in on bonk.io. It links by itself.</p>
       <div class="bvsc-actions">
-        <button type="button" class="kt-btn bvsc-primary" data-act="connect">Connect on bonkverse.io</button>
+        <button type="button" class="kt-btn bvsc-primary" data-act="connect">Link this account</button>
         <button type="button" class="bvsc-quiet" data-act="later">Not now</button>
         <button type="button" class="bvsc-quiet" data-act="never">Don’t show again</button>
       </div>`;
     card.addEventListener('click', (e) => {
       const act = e.target.closest('[data-act]')?.dataset.act;
       if (!act) return;
-      if (act === 'connect') window.open(state.connectUrl, '_blank', 'noopener');
+      if (act === 'connect') {
+        // Links without a tab when it can (its main, or bonkverse.io's own
+        // sign-in in this browser); else the extension opens the connect page.
+        Promise.resolve(window.bonkverse?.identity?.link?.()).then((r) => {
+          if (r == null) window.open(state.connectUrl, '_blank', 'noopener');
+        });
+      }
       if (act === 'never') window.bonkverse?.settings?.set('signinReminder', false);
       notNow = true;
       hide();

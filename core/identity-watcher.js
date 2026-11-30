@@ -11,8 +11,9 @@
  *
  * 2. Answers the page's `bonkverse:identity` requests with who the
  *    extension is signed in as (bonkverse.identity in core/bonkverse-core.js,
- *    for the in-game panel), and tells the page when that changes. Read
- *    only: signing out is in the popup.
+ *    for the in-game panel), and tells the page when that changes. It may
+ *    also ask to link the account playing (`link`, the sign-in card);
+ *    signing out is in the popup.
  *
  *   request  { channel: 'bonkverse:identity', id, op: 'get' }
  *   reply    { channel: 'bonkverse:identity-reply', id, ok, value? }
@@ -90,8 +91,9 @@
     /* no storage events here (tests) */
   }
 
-  // What the page may ask for: who's signed in, and whether there's an update.
-  const OPS = { get: 'identity:get', updates: 'updates:get', updateNow: 'updates:updateNow' };
+  // What the page may ask for: who's signed in, to link the account playing
+  // (the sign-in card's button), and whether there's an update.
+  const OPS = { get: 'identity:get', link: 'identity:link', updates: 'updates:get', updateNow: 'updates:updateNow' };
 
   window.addEventListener('message', async (e) => {
     // Same origin only (see storage-bridge.js for why not e.source).

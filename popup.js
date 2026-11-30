@@ -2,8 +2,9 @@
  * Bonkverse — popup.js
  *
  * Who the extension is signed in as, with the one action that fits:
- * Sign out, or Connect on bonkverse.io. Everything goes through the
- * background (background.js); the popup never sees a key.
+ * Unlink this browser, or Link (without a tab when it can, else the connect
+ * page on bonkverse.io). Everything goes through the background
+ * (background.js); the popup never sees a key.
  */
 (function () {
   const ext = globalThis.browser?.runtime?.id ? globalThis.browser : globalThis.chrome;
@@ -17,6 +18,7 @@
     busy: 'Lots of people are signing in. Trying again soon.',
     rate_limited: 'Too many tries. Trying again soon.',
     remember_token_rejected: 'bonk.io didn’t accept your saved login. Log in on bonk.io again.',
+    session_token_rejected: 'bonk.io didn’t accept that login. Log in on bonk.io again.',
     protected_account: 'This account signs in on bonkverse.io. Use Connect.',
   };
 
@@ -40,10 +42,16 @@
     );
   }
 
+  // Links without a tab when it can (its main, or bonkverse.io's own
+  // sign-in in this browser); else the background opens the connect page.
   function connectButton(state, label) {
     const connect = el('button', { type: 'button', className: 'btn btn--primary', textContent: label });
-    connect.addEventListener('click', () => {
-      ext.tabs.create({ url: state.connectUrl });
+    connect.addEventListener('click', async () => {
+      connect.disabled = true;
+      connect.textContent = 'Linking…';
+      const r = await ask('identity:link');
+      if (r && r.ok) return render(r.state);
+      if (!r) ext.tabs.create({ url: state.connectUrl });
       window.close();
     });
     return connect;
@@ -69,6 +77,9 @@
     }
     if (state.signedIn) {
       box.append(el('p', { className: 'status' }, 'Signed in as ', el('strong', { textContent: state.account })));
+      // Wear's one set of words (the site's, 2026-11-29).
+      if (state.wear === 'works') box.append(el('p', { className: 'muted', textContent: 'Wear works.' }));
+      else if (state.wear === 'needs_password') box.append(el('p', { className: 'muted', textContent: 'Wear needs your password once: log in on bonk.io again.' }));
       // The rest of the group, as a count first (a group can be long).
       const others = (state.group || []).filter((n) => n !== state.account);
       if (others.length) {
@@ -92,9 +103,9 @@
         box.append(el('p', { className: 'muted', textContent: 'This browser was unlinked. Log in on bonk.io again, or link here, to link it back.' }));
       } else {
         box.append(el('p', { className: 'muted', textContent: 'Not linked to Bonkverse yet. Linking it:' }), perks());
-        box.append(el('p', { className: 'muted', textContent: 'Easiest: log in on bonk.io with “Remember me” ticked. Or:' }));
+        box.append(el('p', { className: 'muted', textContent: 'Easiest: log out and back in on bonk.io. Or:' }));
       }
-      box.append(connectButton(state, 'Link on bonkverse.io'));
+      box.append(connectButton(state, 'Link this account'));
     } else {
       box.append(el('p', { className: 'status', textContent: 'Not logged in on bonk.io' }));
       const linked = state.linkedHere || [];

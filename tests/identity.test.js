@@ -241,3 +241,204 @@ test("Link asks bonkverse.io for the account playing on bonk.io", async () => {
   await id.setBonkAccount(null);
   assert.equal((await id.state()).connectUrl, "https://bonkverse.io/extension/connect/");
 });
+
+// ── Any bonk.io login; newer tokens; alts; the background check (2026-11-30) ──
+
+const CODE = "https://bonkverse.io/extension/connect/code/";
+
+test("a login without Remember me signs in with its session token", async () => {
+  const { id, calls } = setup({ "session/": [ok({ key: "k", ...ME }, 201)] });
+
+  const s = await id.onBonkTokens({ session: "jwt-1", name: "Alice", typed: true });
+
+  assert.equal(s.signedIn, true);
+  assert.deepEqual(calls[0].body, { session_token: "jwt-1", install_id: "install-1", typed: true });
+  assert.ok(!JSON.stringify(s).includes("jwt-1"));
+});
+
+test("with Remember me the remember-me token signs in, not the session token", async () => {
+  const { id, calls } = setup({ "session/": [ok({ key: "k", ...ME }, 201)] });
+
+  await id.onBonkTokens({ remember: "rem-1", session: "jwt-1", name: "Alice" });
+
+  assert.deepEqual(calls[0].body, { remember_token: "rem-1", install_id: "install-1" });
+});
+
+test("with a key, a newer session token goes to token/ once, with the key", async () => {
+  const { id, calls } = setup({
+    "session/": [ok({ key: "k", ...ME }, 201)],
+    "token/": [ok({ kept: { session_token: true, remember_token: false }, ...ME, wear: "works" })],
+  });
+  await id.onBonkTokens({ remember: "rem-1", session: "jwt-1", name: "Alice" });
+
+  await id.onBonkTokens({ remember: "rem-1", session: "jwt-2", name: "Alice" });
+  await id.onBonkTokens({ remember: "rem-1", session: "jwt-2", name: "Alice" });
+
+  const sent = calls.filter((c) => c.path === "token/");
+  assert.equal(sent.length, 1, "the same token isn't sent twice");
+  assert.deepEqual(sent[0].body, { session_token: "jwt-2" });
+  assert.equal(sent[0].init.headers.Authorization, "Bearer k");
+  assert.equal(calls.filter((c) => c.path === "session/").length, 1, "no new key");
+});
+
+test("the session token that made the key isn't sent again", async () => {
+  const { id, calls } = setup({ "session/": [ok({ key: "k", ...ME }, 201)] });
+  await id.onBonkTokens({ session: "jwt-1", name: "Alice" });
+
+  await id.onBonkTokens({ session: "jwt-1", name: "Alice" });
+
+  assert.equal(calls.length, 1);
+});
+
+test("a new remember-me token for a linked account goes to token/", async () => {
+  const { id, calls } = setup({
+    "session/": [ok({ key: "k", ...ME }, 201)],
+    "token/": [ok({ kept: { session_token: false, remember_token: true }, ...ME })],
+  });
+  await id.onBonkTokens({ session: "jwt-1", name: "Alice" });
+
+  await id.onBonkTokens({ remember: "rem-1", name: "Alice" });
+
+  assert.deepEqual(calls.at(-1).body, { remember_token: "rem-1" });
+});
+
+test("a key the site dropped signs in afresh with the new tokens", async () => {
+  const { id, calls, data } = setup({
+    "session/": [ok({ key: "k1", ...ME }, 201), ok({ key: "k2", ...ME }, 201)],
+    "token/": [fail("unauthorized", 401)],
+  });
+  await id.onBonkTokens({ session: "jwt-1", name: "Alice" });
+
+  await id.onBonkTokens({ session: "jwt-2", name: "Alice" });
+
+  assert.deepEqual(calls.map((c) => c.path), ["session/", "token/", "session/"]);
+  assert.equal(data[STORE_KEY].keys.Alice.key, "k2");
+});
+
+test("a token the site refuses isn't sent again; one that waits is", async () => {
+  const { id, calls, tick } = setup({
+    "session/": [ok({ key: "k", ...ME }, 201)],
+    "token/": [fail("wrong_account", 409), fail("unavailable", 502), ok({ kept: {}, ...ME })],
+  });
+  await id.onBonkTokens({ session: "jwt-1", name: "Alice" });
+
+  await id.onBonkTokens({ session: "jwt-2", name: "Alice" });
+  await id.onBonkTokens({ session: "jwt-2", name: "Alice" });
+  await id.onBonkTokens({ session: "jwt-3", name: "Alice" });
+  tick(61 * 1000);
+  await id.onBonkTokens({ session: "jwt-3", name: "Alice" });
+
+  assert.deepEqual(calls.filter((c) => c.path === "token/").map((c) => c.body.session_token), ["jwt-2", "jwt-3", "jwt-3"]);
+});
+
+test("after Unlink this browser, only a typed login sends tokens", async () => {
+  const { id, calls } = setup({ "signout/": [ok({})], "session/": [ok({ key: "k", ...ME }, 201)] });
+  await id.signOut();
+
+  await id.onBonkTokens({ session: "jwt-1", name: "Alice" });
+  assert.equal(calls.filter((c) => c.path === "session/").length, 0);
+
+  await id.onBonkTokens({ session: "jwt-1", name: "Alice", typed: true });
+  assert.equal(calls.filter((c) => c.path === "session/").length, 1);
+});
+
+test("Wear's status comes in the site's words", async () => {
+  const { id } = setup({ "session/": [ok({ key: "k", ...ME, wear: "needs_password", connected_for_wear: false }, 201)] });
+  assert.equal((await id.onBonkTokens({ session: "jwt", name: "Alice" })).wear, "needs_password");
+
+  const older = setup({ "session/": [ok({ key: "k", ...ME }, 201)] });
+  assert.equal((await older.id.onBonkTokens({ session: "jwt", name: "Alice" })).wear, "works", "older sites: connected_for_wear");
+});
+
+const ALT = { account: "AliceAlt", main: "AliceAlt", group: ["AliceAlt"], wear: "needs_password", source: "from_main" };
+
+test("an alt of a main linked here links by itself, with the main's key", async () => {
+  const { id, calls } = setup({ "session/": [ok({ key: "k-main", ...ME }, 201)], "alt/": [ok({ key: "k-alt", ...ALT }, 201)] });
+  await id.onBonkTokens({ session: "jwt", name: "Alice" });
+
+  const s = await id.setBonkAccount("aliceALT");
+
+  const alt = calls.find((c) => c.path === "alt/");
+  assert.deepEqual(alt.body, { account: "aliceALT" });
+  assert.equal(alt.init.headers.Authorization, "Bearer k-main");
+  assert.deepEqual([s.signedIn, s.account, s.source], [true, "AliceAlt", "from_main"]);
+
+  // Its key is used from now on; no second ask.
+  await id.setBonkAccount("Alice");
+  await id.setBonkAccount("AliceAlt");
+  assert.equal(calls.filter((c) => c.path === "alt/").length, 1);
+});
+
+test("an alt's key never asks for anyone else's", async () => {
+  const altOnly = { ...ME, account: "AliceAlt", main: "AliceAlt", group: ["AliceAlt"] };
+  const { id, calls } = setup({ "session/": [ok({ key: "k", ...altOnly }, 201)] });
+  await id.onBonkTokens({ session: "jwt", name: "AliceAlt" });
+
+  await id.setBonkAccount("Alice");
+
+  assert.equal(calls.filter((c) => c.path === "alt/").length, 0);
+});
+
+test("an alt the main can't link isn't asked for again", async () => {
+  const { id, calls } = setup({ "session/": [ok({ key: "k", ...ME }, 201)], "alt/": [fail("signed_out", 403)] });
+  await id.onBonkTokens({ session: "jwt", name: "Alice" });
+
+  await id.setBonkAccount("AliceAlt");
+  await id.setBonkAccount("AliceAlt");
+
+  assert.equal(calls.filter((c) => c.path === "alt/").length, 1);
+});
+
+test("after Unlink this browser no alt links by itself", async () => {
+  const { id, calls } = setup({ "session/": [ok({ key: "k", ...ME }, 201)], "signout/": [ok({})] });
+  await id.onBonkTokens({ session: "jwt", name: "Alice" });
+  await id.signOut();
+
+  await id.setBonkAccount("AliceAlt");
+
+  assert.equal(calls.filter((c) => c.path === "alt/").length, 0);
+});
+
+test("Link: signed in on bonkverse.io in this browser links without a tab", async () => {
+  const { id, calls } = setup(
+    { [CODE]: [{ status: 200, json: { ok: true, code: "ABCD-EFGH", account: "Arc Box" } }], "connect/": [ok({ key: "k", ...ME, account: "Arc Box" }, 201)] },
+    { bonk: "Arc Box" },
+  );
+
+  const r = await id.link();
+
+  assert.equal(r.ok, true);
+  assert.equal(r.state.signedIn, true);
+  const ask = calls.find((c) => c.url === CODE);
+  assert.equal(ask.init.credentials, "include", "the site's cookie, for this request only");
+  assert.equal(ask.init.headers["X-Bonkverse-Extension"], "1");
+  assert.deepEqual(ask.body, { account: "Arc Box" });
+  assert.deepEqual(calls.find((c) => c.path === "connect/").body, { code: "ABCD-EFGH", install_id: "install-1" });
+  for (const c of calls.filter((c) => c.url !== CODE)) assert.equal(c.init.credentials, "omit");
+});
+
+test("Link: not signed in on bonkverse.io says to open the connect page", async () => {
+  const { id, calls } = setup({ [CODE]: [{ status: 401, json: { ok: false, error: "not_signed_in" } }] }, { bonk: "Arc Box" });
+
+  const r = await id.link();
+
+  assert.equal(r.ok, false);
+  assert.equal(r.connectUrl, "https://bonkverse.io/extension/connect/?account=Arc%20Box");
+  assert.equal(calls.filter((c) => c.path === "connect/").length, 0);
+});
+
+test("Link: the site unreachable says to open the connect page", async () => {
+  const { id } = setup({}, { bonk: "Arc Box" });
+  assert.equal((await id.link()).ok, false);
+});
+
+test("Link: an alt of a linked main needs no site at all", async () => {
+  const { id, calls } = setup({ "session/": [ok({ key: "k-main", ...ME }, 201)], "alt/": [fail("unavailable", 502), ok({ key: "k-alt", ...ALT }, 201)] });
+  await id.onBonkTokens({ session: "jwt", name: "Alice" });
+  await id.setBonkAccount("AliceAlt"); // the site was down
+
+  const r = await id.link();
+
+  assert.equal(r.ok, true);
+  assert.equal(calls.filter((c) => c.url === CODE).length, 0);
+});

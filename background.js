@@ -5,11 +5,16 @@
  * (background/identity.js). Content scripts and the popup ask it with
  * runtime messages; each kind is accepted only from where it belongs:
  *
- *   identity:rememberToken  {token}   bonk.io: the game frame (core/remember-relay.js,
- *                                     from bonk's own login) or the top page
- *                                     (core/identity-watcher.js, from storage)
+ *   identity:bonkTokens     {remember, session, name, typed}
+ *                                     bonk.io's game frame (core/remember-relay.js,
+ *                                     from bonk's own logins)
+ *   identity:rememberToken  {token}   bonk.io's top page (core/identity-watcher.js,
+ *                                     a remember-me token kept from an earlier visit)
  *   identity:connect        {code}    bonkverse.io/extension/connect/ (core/connect-bridge.js)
  *   identity:get                      the popup, or bonk.io (the in-game panel, read only)
+ *   identity:link                     the popup, or bonk.io (the sign-in card): link the
+ *                                     account playing without a tab if it can, else open
+ *                                     the connect page
  *   identity:refresh / identity:signOut   the popup
  *
  *   updates:get / updates:updateNow   the popup, or bonk.io (the update reminder)
@@ -86,6 +91,17 @@ if (typeof importScripts === 'function' && !globalThis.BonkverseIdentity) {
       from: ['bonk', 'bonkGame'],
       run: (m, who) => identity.onRememberToken(m.token, { typed: who.kind === 'bonkGame' && m.typed === true }),
     },
+    // Only the game frame sees bonk's logins (and so their session tokens).
+    'identity:bonkTokens': {
+      from: ['bonkGame'],
+      run: (m) =>
+        identity.onBonkTokens({
+          remember: typeof m.remember === 'string' ? m.remember : null,
+          session: typeof m.session === 'string' ? m.session : null,
+          name: typeof m.name === 'string' ? m.name : null,
+          typed: m.typed === true,
+        }),
+    },
     // Who's logged in on bonk.io: only the game frame sees bonk's logins.
     'identity:bonkAccount': {
       from: ['bonkGame'],
@@ -93,6 +109,16 @@ if (typeof importScripts === 'function' && !globalThis.BonkverseIdentity) {
     },
     'identity:connect': { from: ['connect'], run: (m) => identity.connect(m.code) },
     'identity:get': { from: ['extension', 'bonk'], run: () => identity.state() },
+    // Link the account playing: no tab when it can, else the connect page.
+    // The background opens it (no popup blocker; the popup may have closed).
+    'identity:link': {
+      from: ['extension', 'bonk'],
+      run: async () => {
+        const result = await identity.link();
+        if (!result.ok && result.connectUrl) await ext.tabs.create({ url: result.connectUrl });
+        return { ok: result.ok, opened: !result.ok && Boolean(result.connectUrl), state: result.state };
+      },
+    },
     'identity:refresh': { from: ['extension'], run: () => identity.refresh() },
     'identity:signOut': { from: ['extension'], run: () => identity.signOut() },
     'updates:get': { from: ['extension', 'bonk'], run: () => updates.state() },
