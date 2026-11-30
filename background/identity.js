@@ -138,12 +138,16 @@
         return publicState(await load());
       },
 
-      /** bonk.io's remember-me token changed (or was seen again). */
-      onRememberToken(token) {
+      /**
+       * bonk.io's remember-me token changed (or was seen again). `typed`:
+       * from a password the player just typed, which signs the extension
+       * back in after a Sign out; bonk's automatic login doesn't.
+       */
+      onRememberToken(token, { typed = false } = {}) {
         return serial(async () => {
           const s = await load();
           if (typeof token !== 'string' || !token) return publicState(s);
-          if (s.signedOut) return publicState(s);
+          if (s.signedOut && !typed) return publicState(s);
           const hash = await digest(token);
           const known = Object.values(s.keys).find((k) => k.tokenHash === hash);
           if (known) {
@@ -154,11 +158,15 @@
             }
             return publicState(s);
           }
-          if (hash === s.refusedTokenHash || now() < s.retryAt) return publicState(s);
-          const r = await call('POST', 'session/', { body: { remember_token: token, install_id: s.installId } });
+          if (hash === s.refusedTokenHash) return publicState(s);
+          if (now() < s.retryAt && !(typed && s.error === 'not_found')) return publicState(s);
+          const body = { remember_token: token, install_id: s.installId };
+          if (typed) body.typed = true;
+          const r = await call('POST', 'session/', { body });
           if (r.ok) {
             remember(s, r.data, 'bonk_remember', hash);
             s.refusedTokenHash = null;
+            s.signedOut = false;
           } else if (r.error === 'signed_out') {
             s.signedOut = true;
             s.error = null;

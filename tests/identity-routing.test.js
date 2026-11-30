@@ -58,6 +58,14 @@ test("a remember-me token is taken only from bonk.io (its top page or game frame
   assert.equal(await send({ type: "identity:get" }, GAME), "refused", "the game frame only hands tokens over");
 });
 
+test("only the game frame (which sees bonk's login requests) can say typed", async () => {
+  const { send, ran } = background();
+  await send({ type: "identity:rememberToken", token: "t", typed: true }, { url: "https://bonk.io/gameframe-release.html", frameId: 3 });
+  await send({ type: "identity:rememberToken", token: "t", typed: true }, BONK);
+  await send({ type: "identity:rememberToken", token: "t", typed: "yes" }, { url: "https://bonk.io/gameframe-release.html", frameId: 3 });
+  assert.deepEqual(ran.map((r) => JSON.stringify(r[2])), ['{"typed":true}', '{"typed":false}', '{"typed":false}']);
+});
+
 test("a connect code is taken only from the connect page", async () => {
   const { send } = background();
   assert.deepEqual(await send({ type: "identity:connect", code: "c" }, CONNECT), { ran: "connect" });
